@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.3.1';
+  const VERSION = '0.3.2';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
 
@@ -19,7 +19,7 @@
       mode_daily: 'Täglich', mode_week: 'Mo–Fr / Sa–So', mode_single: 'Jeder Tag',
       new_plan: 'Neuer Plan', edit_plan: 'Plan bearbeiten', name: 'Name', name_ph: 'z. B. Steckdosen Wohnzimmer',
       devices: 'Geräte & Aktionen', device: 'Gerät', at_start: 'Beim Start', at_end: 'Beim Ende',
-      add_device: 'Gerät hinzufügen …', save: 'Speichern', cancel: 'Abbrechen', delete_plan: 'Plan löschen',
+      add_device: 'Gerät hinzufügen …', no_match: 'Kein passendes Gerät', save: 'Speichern', cancel: 'Abbrechen', delete_plan: 'Plan löschen',
       delete_bar: 'Balken löschen', copy_day: 'Diesen Tag auf alle Tage kopieren', from: 'Von', to: 'Bis',
       hint: 'Ziehen zum Anlegen · Balken ziehen zum Verschieben · Rand ziehen zum Ändern · Antippen für Details',
       none: '—', on: 'Ein', off: 'Aus', open: 'Öffnen', close: 'Schließen', position: 'Position',
@@ -50,7 +50,7 @@
       mode_daily: 'Daily', mode_week: 'Mon–Fri / Sat–Sun', mode_single: 'Each day',
       new_plan: 'New plan', edit_plan: 'Edit plan', name: 'Name', name_ph: 'e.g. Living room plugs',
       devices: 'Devices & actions', device: 'Device', at_start: 'At start', at_end: 'At end',
-      add_device: 'Add device …', save: 'Save', cancel: 'Cancel', delete_plan: 'Delete plan',
+      add_device: 'Add device …', no_match: 'No matching device', save: 'Save', cancel: 'Cancel', delete_plan: 'Delete plan',
       delete_bar: 'Delete bar', copy_day: 'Copy this day to all days', from: 'From', to: 'To',
       hint: 'Drag to create · drag a bar to move · drag an edge to resize · tap for details',
       none: '—', on: 'On', off: 'Off', open: 'Open', close: 'Close', position: 'Position',
@@ -458,6 +458,16 @@
     .rm { border:none; background:transparent; color: var(--secondary-text-color, #727272); font-size:18px; cursor:pointer; border-radius:50%; width:32px; height:32px; }
     .rm:hover { background: rgba(127,127,127,.15); }
     .add { margin-top: 8px; width: 100%; }
+    .pick { position: relative; flex-basis: 100%; }
+    .sug { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; max-height: 260px; overflow: auto; margin-top: 2px;
+      background: var(--card-background-color, var(--ha-card-background, #fff)); border: 1px solid var(--divider-color, #ccc);
+      border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+    .sug[hidden] { display: none; }
+    .sug .o { padding: 7px 10px; cursor: pointer; }
+    .sug .o + .o { border-top: 1px solid color-mix(in srgb, var(--divider-color, #ccc) 50%, transparent); }
+    .sug .o:hover { background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent); }
+    .sug .o small { display: block; font-size: .75em; color: var(--secondary-text-color, #727272); }
+    .sug .o.none { color: var(--secondary-text-color, #727272); cursor: default; }
     .err { color: var(--error-color, #db4437); font-size: .9em; min-height: 1.2em; margin-top: 8px; }
     @media (max-width: 600px) {
       .devs { grid-template-columns: minmax(0,1fr) 32px; grid-auto-flow: row dense; }
@@ -714,7 +724,7 @@
           <label class="own"><input type="checkbox" id="pown" ${b.custom ? 'checked' : ''}> ${t('own_actions')}</label>
           ${b.custom ? `<div class="note">${t('own_hint')}</div>
             <div class="devs${b.pt ? ' np' : ''}" id="pdevs">${rowHtml}</div>
-            <input class="add" id="padd" list="sbc-ents" placeholder="${t('add_device')}" autocomplete="off">` : ''}
+            ${this.pickerHtml('padd')}` : ''}
         </div>`;
       const $ = (id) => this.root.getElementById(id);
       const onTime = () => {
@@ -780,18 +790,11 @@
         box.querySelectorAll('[data-rm]').forEach((btn) => {
           btn.onclick = () => { rows.splice(Number(btn.dataset.rm), 1); this.setCustom(b, rows); this.renderPanel(); };
         });
-        const add = $('padd');
-        const tryAdd = () => {
-          const v = add.value.trim();
-          const states = (this.hass && this.hass.states) || {};
-          if (!states[v] || rows.some((d) => d.entity === v) || !this.allowed(v)) return;
+        this.attachPicker('padd', new Set(rows.map((d) => d.entity)), (v) => {
           rows.push({ entity: v, start: defaultSpec(v, 'start'), end: defaultSpec(v, 'end') });
           this.setCustom(b, rows);
           this.renderPanel();
-          $('padd').focus();
-        };
-        add.oninput = tryAdd;
-        add.onchange = tryAdd;
+        });
       }
       $('pdel').onclick = () => {
         const bars = this.colBars(s.ci);
@@ -862,17 +865,12 @@
         <button class="rm" data-rm="${i}" title="×">×</button>`).join('');
       const states = (this.hass && this.hass.states) || {};
       const used = new Set(devs.map((d) => d.entity));
-      const opts = Object.keys(states)
-        .filter((eid) => !used.has(eid) && this.allowed(eid))
-        .sort((a, b) => this.ename(a).localeCompare(this.ename(b)))
-        .map((eid) => `<option value="${esc(eid)}">${esc(this.ename(eid))}</option>`).join('');
       el.innerHTML = `
         <div class="devs">
           ${devs.length ? `<div class="hd">${t('device')}</div><div class="hd">${t('at_start')}</div><div class="hd">${t('at_end')}</div><div class="hd"></div>` : ''}
           ${rows}
         </div>
-        <input class="add" id="add" list="sbc-ents" placeholder="${t('add_device')}" autocomplete="off">
-        <datalist id="sbc-ents">${opts}</datalist>`;
+        ${this.pickerHtml('add')}`;
       el.querySelectorAll('select[data-s]').forEach((s) => {
         s.onchange = () => {
           const [i, which] = s.dataset.s.split(':');
@@ -894,16 +892,43 @@
       el.querySelectorAll('[data-rm]').forEach((b) => {
         b.onclick = () => { devs.splice(Number(b.dataset.rm), 1); this.renderDevices(); };
       });
-      const add = this.root.getElementById('add');
-      const tryAdd = () => {
-        const v = add.value.trim();
-        if (!states[v] || used.has(v) || !this.allowed(v)) return;
+      this.attachPicker('add', used, (v) => {
         devs.push({ entity: v, start: defaultSpec(v, 'start'), end: defaultSpec(v, 'end') });
         this.renderDevices();
-        this.root.getElementById('add').focus();
+      });
+    }
+
+    pickerHtml(id) {
+      return `<div class="pick"><input class="add" id="${id}" placeholder="${esc(this.t('add_device'))}" autocomplete="off"><div class="sug" hidden></div></div>`;
+    }
+
+    // own suggestion list (datalist does not work in the mobile apps)
+    attachPicker(id, used, onPick) {
+      const inp = this.root.getElementById(id);
+      const box = inp.nextElementSibling;
+      const states = (this.hass && this.hass.states) || {};
+      const all = Object.keys(states)
+        .filter((eid) => !used.has(eid) && this.allowed(eid))
+        .sort((a, b) => this.ename(a).localeCompare(this.ename(b)));
+      const pick = (v) => { box.hidden = true; inp.value = ''; onPick(v); };
+      const show = () => {
+        const q = inp.value.trim().toLowerCase();
+        const list = all.filter((e) => !q || e.toLowerCase().includes(q) || this.ename(e).toLowerCase().includes(q)).slice(0, 100);
+        box.innerHTML = list.map((e) => `<div class="o" data-e="${esc(e)}"><div>${esc(this.ename(e))}</div><small>${esc(e)}</small></div>`).join('')
+          || `<div class="o none">${esc(this.t('no_match'))}</div>`;
+        box.hidden = false;
+        box.scrollTop = 0;
       };
-      add.oninput = tryAdd;
-      add.onchange = tryAdd;
+      inp.onfocus = show;
+      inp.onclick = show;
+      inp.oninput = () => { const v = inp.value.trim(); if (all.includes(v)) pick(v); else show(); };
+      inp.onkeydown = (e) => {
+        if (e.key === 'Enter') { const o = box.querySelector('[data-e]'); if (o) pick(o.dataset.e); }
+        else if (e.key === 'Escape') { box.hidden = true; e.stopPropagation(); }
+      };
+      inp.onblur = () => setTimeout(() => { box.hidden = true; }, 150);
+      box.onpointerdown = (e) => e.preventDefault(); // keep focus on the input
+      box.onclick = (e) => { const o = e.target.closest('[data-e]'); if (o) pick(o.dataset.e); };
     }
 
     allowed(eid) {
