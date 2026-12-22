@@ -1,0 +1,147 @@
+// Model tests: node test/model.test.js [items.json]
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const assert = require('assert');
+
+const ctx = { window: {}, console };
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'schedule-bars-card.js'), 'utf8'), ctx);
+const M = ctx.window.__SBC_TEST__;
+let n = 0;
+const ok = (name, fn) => { fn(); n++; console.log('ok', name); };
+const J = (x) => JSON.parse(JSON.stringify(x));
+const item = (id, weekdays, timeslots, tags) => ({ schedule_id: id, entity_id: `switch.schedule_${id}`, weekdays, timeslots, tags: tags || [], enabled: true, name: null });
+const on = (e) => ({ service: 'switch.turn_on', entity_id: e, service_data: {} });
+const off = (e) => ({ service: 'switch.turn_off', entity_id: e, service_data: {} });
+
+// 1. legacy Scheduler Card format (covering slots)
+ok('legacy daily', () => {
+  const [p] = M.buildPlans([item('a', ['daily'], [
+    { start: '00:00:00', stop: '07:00:00', actions: [off('switch.x')] },
+    { start: '07:00:00', stop: '11:00:00', actions: [on('switch.x')] },
+    { start: '11:00:00', stop: '00:00:00', actions: [off('switch.x')] },
+  ])]);
+  assert.strictEqual(p.readonly, null);
+  assert.strictEqual(M.detectMode(p.days), 'daily');
+  assert.deepStrictEqual(J(p.days[0]), [{ s: 420, e: 660 }]);
+  assert.deepStrictEqual(J(p.devices), [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }]);
+  const out = M.planToSchedules(p);
+  assert.deepStrictEqual(J(out), [{ weekdays: ['daily'], timeslots: [
+    { start: '07:00:00', stop: '11:00:00', actions: [on('switch.x')] },
+    { start: '11:00:00', actions: [off('switch.x')] },
+  ] }]);
+});
+
+// 2. round trip of own format, week mode, bar to midnight
+ok('own format roundtrip week', () => {
+  const plan = { devices: [{ entity: 'light.l', start: { type: 'brightness', value: 60 }, end: { type: 'off' } }, { entity: 'cover.c', start: { type: 'position', value: '60' }, end: null }],
+    days: [0, 1, 2, 3, 4].map(() => [{ s: 360, e: 480 }, { s: 1080, e: 1440 }]).concat([[{ s: 600, e: 1440 }], [{ s: 600, e: 1440 }]]), schedules: [] };
+  const out = M.planToSchedules(plan);
+  // Mon has 00:00 off because Sunday ends at 24:00, Tue-Fri too (prev day ends 24:00), Sat/Sun too
+  const items = out.map((g, i) => item('s' + i, g.weekdays, g.timeslots, ['sbc-abc']));
+  const [p] = M.buildPlans(items);
+  assert.strictEqual(p.readonly, null);
+  assert.strictEqual(M.detectMode(p.days), 'week');
+  assert.deepStrictEqual(J(p.days[0]), [{ s: 360, e: 480 }, { s: 1080, e: 1440 }]);
+  assert.deepStrictEqual(J(p.days[6]), [{ s: 600, e: 1440 }]);
+  assert.ok(p.days.flat().every((b) => !b.custom), 'no custom bars');
+  const sl = out[0].timeslots;
+  assert.strictEqual(sl[0].start, '00:00:00'); assert.ok(!sl[0].stop);
+  assert.strictEqual(sl[0].actions[0].service, 'light.turn_off');
+  const bright = sl.find((s) => s.stop)?.actions.find((a) => a.entity_id === 'light.l');
+  assert.deepStrictEqual(J(bright.service_data), { brightness_pct: 60 });
+  const pos = sl.find((s) => s.stop)?.actions.find((a) => a.entity_id === 'cover.c');
+  assert.deepStrictEqual(J(pos.service_data), { position: 60 });
+  assert.strictEqual(sl.find((s) => s.stop === '00:00:00').start, '18:00:00');
+});
+
+// 3. adjacent bars produce no end event in between
+ok('adjacent bars', () => {
+  const plan = { devices: [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }], days: Array.from({ length: 7 }, () => [{ s: 60, e: 120 }, { s: 120, e: 180 }]), schedules: [] };
+  const out = M.planToSchedules(plan);
+  assert.deepStrictEqual(J(out[0].timeslots).map((s) => s.start + (s.stop ? '-' + s.stop : '')), ['01:00:00-02:00:00', '02:00:00-03:00:00', '03:00:00']);
+  const [p] = M.buildPlans([item('x', out[0].weekdays, out[0].timeslots, ['sbc-x'])]);
+  assert.ok(p.days.flat().every((b) => !b.custom));
+});
+
+// 4. per-day differences -> single mode, days with identical slots grouped
+ok('single grouping', () => {
+  const days = Array.from({ length: 7 }, () => []);
+  days[0] = [{ s: 60, e: 120 }]; days[2] = [{ s: 60, e: 120 }]; days[4] = [{ s: 300, e: 400 }];
+  const plan = { devices: [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }], days, schedules: [] };
+  const out = M.planToSchedules(plan);
+  assert.deepStrictEqual(J(out.map((g) => g.weekdays)), [['mon', 'wed'], ['fri']]);
+  const [p] = M.buildPlans(out.map((g, i) => item('g' + i, g.weekdays, g.timeslots, ['sbc-y'])));
+  assert.strictEqual(M.detectMode(p.days), 'single');
+  assert.deepStrictEqual(J(p.days[2]), [{ s: 60, e: 120 }]);
+  assert.deepStrictEqual(J(p.days[1]), []);
+});
+
+// 5. readonly cases
+ok('readonly sun / conditions', () => {
+  const [p] = M.buildPlans([item('s', ['daily'], [{ start: 'sunrise+00:30:00', stop: '10:00:00', actions: [on('switch.x')] }])]);
+  assert.strictEqual(p.readonly, 'ro_time');
+  const [q] = M.buildPlans([item('c', ['daily'], [{ start: '08:00:00', stop: '10:00:00', conditions: [{ entity_id: 'x', value: 'on', match_type: 'is' }], actions: [on('switch.x')] }])]);
+  assert.strictEqual(q.readonly, 'ro_cond');
+});
+
+// 6. custom per-bar actions are preserved
+ok('custom bar preserved', () => {
+  const [p] = M.buildPlans([item('c', ['daily'], [
+    { start: '06:00:00', stop: '07:00:00', actions: [on('switch.x')] },
+    { start: '07:00:00', actions: [off('switch.x')] },
+    { start: '12:00:00', stop: '13:00:00', actions: [on('switch.x')] },
+    { start: '13:00:00', actions: [off('switch.x')] },
+    { start: '18:00:00', stop: '19:00:00', actions: [{ service: 'script.turn_on', entity_id: 'script.s', service_data: {} }] },
+  ], ['sbc-c'])]);
+  const custom = p.days[0].filter((b) => b.custom);
+  assert.strictEqual(custom.length, 1);
+  const out = M.planToSchedules(p);
+  const s18 = out[0].timeslots.find((s) => s.start === '18:00:00');
+  assert.strictEqual(s18.actions[0].service, 'script.turn_on');
+  assert.ok(!out[0].timeslots.find((s) => s.start === '19:00:00'), 'no end event for custom bar without end');
+});
+
+// 7. points in time + own actions per bar (e.g. blind 07:00 open, 12:00 to 30 %, 20:00 close)
+ok('points and per-bar actions', () => {
+  const pos = (v) => ({ service: 'cover.set_cover_position', entity_id: 'cover.r', service_data: { position: v } });
+  const close = { service: 'cover.close_cover', entity_id: 'cover.r', service_data: {} };
+  const plan = { devices: [{ entity: 'cover.r', start: { type: 'open' }, end: null }], schedules: [],
+    days: Array.from({ length: 7 }, () => [{ s: 420, e: 421, pt: true }, { s: 720, e: 721, pt: true, custom: { start: [pos(30)], end: [] } }, { s: 1200, e: 1201, pt: true, custom: { start: [close], end: [] } }]) };
+  const out = M.planToSchedules(plan);
+  assert.deepStrictEqual(J(out[0].timeslots).map((s) => s.start + '-' + s.stop + ' ' + s.actions[0].service), [
+    '07:00:00-07:01:00 cover.open_cover', '12:00:00-12:01:00 cover.set_cover_position', '20:00:00-20:01:00 cover.close_cover']);
+  // all slots have a stop and the last one is "off-like": must still be read as points, not as legacy end events
+  const [p] = M.buildPlans([item('p', out[0].weekdays, out[0].timeslots, ['sbc-p'])]);
+  assert.strictEqual(p.readonly, null);
+  assert.deepStrictEqual(J(p.days[0]).map((b) => [b.s, b.e, !!b.pt, !!b.custom]), [[420, 421, true, false], [720, 721, true, true], [1200, 1201, true, true]]);
+  assert.deepStrictEqual(J(p.devices), [{ entity: 'cover.r', start: { type: 'open' }, end: null }]);
+  assert.deepStrictEqual(J(M.planToSchedules(p)), J(out), 'stable roundtrip');
+  // a point next to a range: range keeps its end event
+  const mix = { devices: [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }], schedules: [],
+    days: Array.from({ length: 7 }, () => [{ s: 60, e: 120 }, { s: 300, e: 301, pt: true }]) };
+  const o2 = M.planToSchedules(mix);
+  assert.deepStrictEqual(J(o2[0].timeslots).map((s) => s.start + (s.stop ? '-' + s.stop : '')), ['01:00:00-02:00:00', '02:00:00', '05:00:00-05:01:00']);
+  const [q] = M.buildPlans([item('m', o2[0].weekdays, o2[0].timeslots, ['sbc-m'])]);
+  assert.deepStrictEqual(J(q.devices), [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }]);
+  assert.ok(q.days[0].every((b) => !b.custom));
+});
+
+// 8. real data from the user's HA (optional)
+const f = process.argv[2];
+if (f && fs.existsSync(f)) {
+  const items = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
+  ok('real data', () => {
+    const plans = M.buildPlans(items);
+    for (const p of plans) {
+      assert.strictEqual(p.readonly, null);
+      const out = M.planToSchedules(p);
+      const [q] = M.buildPlans(out.map((g, i) => item('r' + i, g.weekdays, g.timeslots, ['sbc-r'])));
+      assert.deepStrictEqual(J(q.days), J(p.days), 'days survive roundtrip');
+      assert.deepStrictEqual(J(q.devices).map((d) => d.entity).sort(), J(p.devices).map((d) => d.entity).sort());
+      console.log('   ', p.key, M.detectMode(p.days), JSON.stringify(p.days[0]), p.devices.map((d) => d.entity.split('.')[1] + ':' + (d.start && d.start.type) + '/' + (d.end && d.end.type)).join(' '));
+    }
+  });
+}
+console.log(`${n} tests passed`);

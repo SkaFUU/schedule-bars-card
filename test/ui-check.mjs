@@ -1,0 +1,271 @@
+// Headless UI check with Chrome/Edge via CDP (no dependencies).
+// node test/ui-check.mjs [outDir]   env: DATA_DIR (optional real data, served at /data), BROWSER
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OUT = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'sbc-ui'));
+fs.mkdirSync(OUT, { recursive: true });
+const BROWSER = process.env.BROWSER || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/google-chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = [];
+const check = (name, cond, info) => { results.push({ name, ok: !!cond, info }); console.log(cond ? 'ok  ' : 'FAIL', name, info !== undefined ? JSON.stringify(info) : ''); };
+
+// --- static server
+const server = http.createServer((req, res) => {
+  const u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let f = u.startsWith('/data/') && process.env.DATA_DIR ? path.join(process.env.DATA_DIR, u.slice(6)) : path.join(ROOT, u);
+  if (!f.startsWith(ROOT) && !(process.env.DATA_DIR && f.startsWith(path.resolve(process.env.DATA_DIR)))) { res.writeHead(403); return res.end(); }
+  fs.readFile(f, (err, buf) => {
+    if (err) { res.writeHead(404); return res.end(); }
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' }[path.extname(f)] || 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type + '; charset=utf-8' });
+    res.end(buf);
+  });
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+// --- browser
+const port = 9400 + Math.floor(Math.random() * 400);
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'sbc-prof-'));
+const proc = spawn(BROWSER, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--window-size=1200,900', 'about:blank'], { stdio: 'ignore' });
+let wsUrl;
+for (let i = 0; i < 50 && !wsUrl; i++) {
+  await sleep(200);
+  try { wsUrl = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page')?.webSocketDebuggerUrl; } catch {}
+}
+if (!wsUrl) throw new Error('browser did not start');
+const ws = new WebSocket(wsUrl);
+await new Promise((r) => ws.addEventListener('open', r));
+let id = 0;
+const pending = new Map();
+const errors = [];
+ws.addEventListener('message', (ev) => {
+  const m = JSON.parse(ev.data);
+  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value || a.description).join(' '));
+  if (m.method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', { accept: true });
+});
+const send = (method, params = {}) => new Promise((r, j) => {
+  const i = ++id;
+  pending.set(i, (m) => (m.error ? j(new Error(method + ': ' + m.error.message)) : r(m.result)));
+  ws.send(JSON.stringify({ id: i, method, params }));
+});
+const evalJs = async (expr) => {
+  const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error('eval: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+  return r.result.value;
+};
+const shot = async (name) => {
+  const r = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(OUT, name + '.png'), Buffer.from(r.data, 'base64'));
+};
+const viewport = (w, h, mobile = false) => send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
+const mouse = (type, x, y) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+const drag = async (x1, y1, x2, y2) => {
+  await mouse('mouseMoved', x1, y1);
+  await mouse('mousePressed', x1, y1);
+  for (let i = 1; i <= 8; i++) await mouse('mouseMoved', x1 + ((x2 - x1) * i) / 8, y1 + ((y2 - y1) * i) / 8);
+  await mouse('mouseReleased', x2, y2);
+  await sleep(100);
+};
+const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y); await mouse('mouseReleased', x, y); await sleep(150); };
+const ED = `document.querySelector('[data-sbc-editor]')?.shadowRoot`;
+const CARD = `document.querySelector('schedule-bars-card').shadowRoot`;
+const rectOf = (root, sel) => evalJs(`(() => { const e = ${root}.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+const colY = (r, min) => r.y + (min / 1440) * r.h;
+
+await send('Page.enable');
+await send('Runtime.enable');
+
+async function open(query) {
+  await send('Page.navigate', { url: `${base}/test/preview.html?${query}` });
+  await sleep(800);
+  await evalJs('window.confirm = () => true; window.alert = () => {};');
+}
+
+try {
+  // ---------- overview (demo data)
+  await viewport(520, 900);
+  await open('lang=de');
+  const n = await evalJs(`${CARD}.querySelectorAll('.plan').length`);
+  check('overview shows 4 demo plans', n === 4, n);
+  const rows = await evalJs(`[...${CARD}.querySelectorAll('.plan')].map(p => [p.querySelector('.pn').textContent, [...p.querySelectorAll('.tl')].map(x=>x.textContent).join('/')])`);
+  check('modes detected (Coffee week, Garden daily)', JSON.stringify(rows).includes('["Coffee","Mo–Fr/Sa–So"]') && JSON.stringify(rows).includes('["Garden","Täglich"]'), rows);
+  await shot('01-overview');
+
+  // ---------- toggle
+  await evalJs(`${CARD}.querySelectorAll('.plan')[2].querySelector('input[data-tg]').click()`);
+  await sleep(200);
+  let calls = await evalJs('window.__calls');
+  check('toggle calls switch service', calls.some((c) => c.domain === 'switch'), calls.at(-1));
+
+  // ---------- open editor on Coffee
+  await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Coffee').querySelector('.pn').click()`);
+  await sleep(300);
+  check('editor opened', await evalJs(`!!${ED}`));
+  await shot('02-editor');
+  let col = await rectOf(ED, '.col[data-col="0"]');
+  check('two columns in week mode', (await evalJs(`${ED}.querySelectorAll('.col').length`)) === 2);
+
+  // create bar 12:00 -> 14:00 by dragging
+  await drag(col.x + col.w / 2, colY(col, 12 * 60 + 3), col.x + col.w / 2, colY(col, 14 * 60));
+  let days = await evalJs('window.__card._editor.plan.days');
+  check('drag creates bar 12:00-14:00 on Mon..Fri', JSON.stringify(days[0]) === JSON.stringify([{ s: 360, e: 450 }, { s: 720, e: 840 }]) && JSON.stringify(days[4]) === JSON.stringify(days[0]), days[0]);
+  check('weekend untouched', JSON.stringify(days[5]) === JSON.stringify([{ s: 480, e: 600 }]), days[5]);
+
+  // move bar 12-14 by +1h
+  await drag(col.x + col.w / 2, colY(col, 13 * 60), col.x + col.w / 2, colY(col, 14 * 60));
+  days = await evalJs('window.__card._editor.plan.days');
+  check('move bar to 13:00-15:00', days[0][1] && days[0][1].s === 780 && days[0][1].e === 900, days[0][1]);
+
+  // resize bottom edge of first bar (06:00-07:30) to 08:00
+  await drag(col.x + col.w / 2, colY(col, 450) - 2, col.x + col.w / 2, colY(col, 480));
+  days = await evalJs('window.__card._editor.plan.days');
+  check('resize end to 08:00', days[0][0].e === 480, days[0][0]);
+
+  // cannot overlap: drag first bar end into the second bar
+  await drag(col.x + col.w / 2, colY(col, 480) - 2, col.x + col.w / 2, colY(col, 1000));
+  days = await evalJs('window.__card._editor.plan.days');
+  check('resize is clamped at next bar', days[0][0].e === 780, days[0][0]);
+
+  // click selects -> panel with times
+  await click(col.x + col.w / 2, colY(col, 840));
+  const pv = await evalJs(`[${ED}.getElementById('ps')?.value, ${ED}.getElementById('pe')?.value]`);
+  check('tap opens panel with times', pv[0] === '13:00' && pv[1] === '15:00', pv);
+  await shot('03-selected');
+
+  // panel time edit
+  await evalJs(`(() => { const r=${ED}; r.getElementById('pe').value='16:30'; r.getElementById('pe').dispatchEvent(new Event('change')); })()`);
+  days = await evalJs('window.__card._editor.plan.days');
+  check('panel edit sets end 16:30', days[0][1].e === 990, days[0][1]);
+
+  // turn the selected bar into a point with own actions
+  await evalJs(`${ED}.querySelector('#pkind button[data-k="p"]').click()`);
+  let b1 = await evalJs('window.__card._editor.plan.days[0][1]');
+  check('bar -> point', b1.pt === true && b1.s === 780 && b1.e === 781, b1);
+  check('point shows single time input', await evalJs(`!!${ED}.getElementById('ps') && !${ED}.getElementById('pe')`));
+  await evalJs(`(() => { const c=${ED}.getElementById('pown'); c.checked=true; c.dispatchEvent(new Event('change')); })()`);
+  await evalJs(`(() => { const i=${ED}.getElementById('padd'); i.value='cover.kitchen_blind'; i.dispatchEvent(new Event('input')); })()`);
+  await evalJs(`(() => { const s=${ED}.querySelector('#pdevs select[data-s="1:start"]'); s.value='position'; s.dispatchEvent(new Event('change')); const v=${ED}.querySelector('#pdevs input[data-v="1:start"]'); v.value='30'; v.dispatchEvent(new Event('change')); })()`);
+  b1 = await evalJs('window.__card._editor.plan.days[0][1]');
+  check('point own actions: coffee on + blind 30', JSON.stringify(b1.custom && b1.custom.start) === JSON.stringify([{ service: 'switch.turn_on', entity_id: 'switch.coffee_machine', service_data: {} }, { service: 'cover.set_cover_position', entity_id: 'cover.kitchen_blind', service_data: { position: 30 } }]), b1.custom);
+  check('own actions copied to Tue..Fri', JSON.stringify((await evalJs('window.__card._editor.plan.days[3][1]')).custom) === JSON.stringify(b1.custom));
+  await shot('03b-point-own-actions');
+  // back to range, own actions off
+  await evalJs(`${ED}.querySelector('#pkind button[data-k="r"]').click()`);
+  await evalJs(`(() => { const c=${ED}.getElementById('pown'); c.checked=false; c.dispatchEvent(new Event('change')); })()`);
+  b1 = await evalJs('window.__card._editor.plan.days[0][1]');
+  check('point -> range 1h, own actions removed', !b1.pt && b1.e === 840 && !b1.custom, b1);
+  await evalJs(`(() => { const r=${ED}; r.getElementById('pe').value='16:30'; r.getElementById('pe').dispatchEvent(new Event('change')); })()`);
+
+  // add device with datalist input
+  await evalJs(`(() => { const i=${ED}.getElementById('add'); i.value='cover.kitchen_blind'; i.dispatchEvent(new Event('input')); })()`);
+  let devs = await evalJs('window.__card._editor.plan.devices');
+  check('device added with defaults', devs.length === 2 && devs[1].start?.type === 'open' && devs[1].end?.type === 'close', devs[1]);
+  // change start action to position 60
+  await evalJs(`(() => { const s=${ED}.querySelector('select[data-s="1:start"]'); s.value='position'; s.dispatchEvent(new Event('change')); const v=${ED}.querySelector('input[data-v="1:start"]'); v.value='60'; v.dispatchEvent(new Event('change')); })()`);
+  devs = await evalJs('window.__card._editor.plan.devices');
+  check('cover action position 60', devs[1].start.type === 'position' && String(devs[1].start.value) === '60', devs[1]);
+  await shot('04-devices');
+
+  // switch to daily (confirm auto-accepted)
+  await evalJs(`${ED}.querySelector('#mode button[data-m="daily"]').click()`);
+  await sleep(200);
+  days = await evalJs('window.__card._editor.plan.days');
+  check('mode daily copies Monday to all days', days.every((d) => JSON.stringify(d) === JSON.stringify(days[0])), days[6]);
+  check('one column in daily mode', (await evalJs(`${ED}.querySelectorAll('.col').length`)) === 1);
+
+  // save
+  await evalJs(`window.__calls.length = 0; ${ED}.getElementById('save').click()`);
+  await sleep(600);
+  calls = await evalJs('window.__calls');
+  check('save: edit first schedule, remove second', calls.filter((c) => c.service === 'edit').length === 1 && calls.filter((c) => c.service === 'remove').length === 1, calls.map((c) => c.service));
+  const ed = calls.find((c) => c.service === 'edit');
+  check('saved weekdays daily + position action', ed && JSON.stringify(ed.data.weekdays) === '["daily"]' && JSON.stringify(ed.data.timeslots).includes('"position":60'), ed && ed.data.timeslots);
+  check('editor closed after save', !(await evalJs(`!!${ED}`)));
+  const rows2 = await evalJs(`[...${CARD}.querySelectorAll('.plan')].map(p => [p.querySelector('.pn').textContent, [...p.querySelectorAll('.tl')].map(x=>x.textContent).join('/')])`);
+  check('overview reloaded: Coffee now daily', JSON.stringify(rows2).includes('["Coffee","Täglich"]'), rows2);
+
+  // ---------- new plan
+  await evalJs(`${CARD}.getElementById('new').click()`);
+  await sleep(300);
+  col = await rectOf(ED, '.col[data-col="0"]');
+  await evalJs(`${ED}.getElementById('save').click()`);
+  check('validation: no bars', (await evalJs(`${ED}.getElementById('err').textContent`)).length > 0);
+  await click(col.x + col.w / 2, colY(col, 9 * 60 + 5));
+  days = await evalJs('window.__card._editor.plan.days');
+  check('tap on empty creates 1h bar', days[0][0] && days[0][0].s === 540 && days[0][0].e === 600, days[0]);
+  await evalJs(`window.__calls.length = 0; ${ED}.getElementById('save').click()`);
+  await sleep(200);
+  check('validation: no devices', (await evalJs(`${ED}.getElementById('err').textContent`)).includes('Gerät'));
+  await evalJs(`(() => { const r=${ED}; r.getElementById('name').value='Neu'; r.getElementById('name').dispatchEvent(new Event('input')); const i=r.getElementById('add'); i.value='switch.garden_pump'; i.dispatchEvent(new Event('input')); r.getElementById('save').click(); })()`);
+  await sleep(600);
+  calls = await evalJs('window.__calls');
+  const add = calls.find((c) => c.service === 'add');
+  check('new plan: scheduler.add with tag + name', add && add.data.name === 'Neu' && add.data.tags[0].startsWith('sbc-'), add && add.data);
+
+  // ---------- mobile + dark screenshots
+  await viewport(390, 844, true);
+  await open('lang=de&dark=1');
+  await shot('05-overview-mobile-dark');
+  await evalJs(`${CARD}.querySelector('.plan .pn').click()`);
+  await sleep(300);
+  await shot('06-editor-mobile-dark');
+  const overflow = await evalJs(`(() => { const d=${ED}.querySelector('.dlg'); return d.scrollWidth - d.clientWidth; })()`);
+  check('mobile editor has no horizontal overflow', overflow <= 1, overflow);
+
+  // desktop editor with devices
+  await viewport(1100, 900);
+  await open('lang=de');
+  await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Evening light').click()`);
+  await sleep(300);
+  await evalJs(`(${ED}).querySelector('.body').scrollTop = 1e4`);
+  await shot('06b-editor-desktop-devices');
+  await evalJs(`(${ED}).getElementById('cancel').click()`);
+  await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Kitchen blind').click()`);
+  await sleep(300);
+  check('points plan opens', await evalJs(`(${ED}).querySelectorAll('.bar.pt').length`) === 3);
+  await shot('06d-editor-desktop-points');
+  await viewport(390, 844, true);
+  await evalJs(`(${ED}).querySelector('.body').scrollTop = 1e4`);
+  await sleep(200);
+  await shot('06c-editor-mobile-devices');
+  const rmOk = await evalJs(`[...${ED}.querySelectorAll('.devs .rm')].every((b, i) => Math.abs(b.getBoundingClientRect().top - ${ED}.querySelectorAll('.devs .dn')[i].getBoundingClientRect().top) < 12)`);
+  check('mobile: remove button next to device name', rmOk);
+
+  // English
+  await viewport(520, 900);
+  await open('lang=en');
+  check('english labels', (await evalJs(`${CARD}.textContent`)).includes('New plan'));
+
+  // ---------- real data (optional)
+  if (process.env.DATA_DIR) {
+    await viewport(520, 900);
+    await open('lang=de&data=1');
+    const real = await evalJs(`[...${CARD}.querySelectorAll('.plan')].map(p => p.querySelector('.pn').textContent + ' | ' + p.querySelector('.ps').textContent)`);
+    check('real data rendered', real.length > 0, real);
+    await shot('07-real-overview');
+    await evalJs(`${CARD}.querySelector('.plan .pn').click()`);
+    await sleep(300);
+    await shot('08-real-editor');
+  }
+  check('no JS errors', errors.length === 0, errors);
+} catch (e) {
+  check('run', false, String(e && e.stack || e));
+} finally {
+  ws.close();
+  proc.kill();
+  server.close();
+  await sleep(300);
+  try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+}
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed}/${results.length} passed, screenshots in ${OUT}`);
+process.exit(failed ? 1 : 0);

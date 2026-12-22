@@ -1,0 +1,1161 @@
+/*
+ * Schedule Bars Card – a week schedule card with draggable bars
+ * for the Home Assistant Scheduler Component (nielsfaber/scheduler-component).
+ * https://github.com/SkaFUU/schedule-bars-card
+ * MIT License – Michael Thallmayer (MT-Automation)
+ */
+(() => {
+  'use strict';
+
+  const VERSION = '0.1.0';
+  const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const TAG_PREFIX = 'sbc-';
+
+  // ------------------------------------------------------------------ i18n
+  const I18N = {
+    de: {
+      days: ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'],
+      daily: 'Täglich', workdays: 'Mo–Fr', weekend: 'Sa–So',
+      mode_daily: 'Täglich', mode_week: 'Mo–Fr / Sa–So', mode_single: 'Jeder Tag',
+      new_plan: 'Neuer Plan', edit_plan: 'Plan bearbeiten', name: 'Name', name_ph: 'z. B. Steckdosen Wohnzimmer',
+      devices: 'Geräte & Aktionen', device: 'Gerät', at_start: 'Beim Start', at_end: 'Beim Ende',
+      add_device: 'Gerät hinzufügen …', save: 'Speichern', cancel: 'Abbrechen', delete_plan: 'Plan löschen',
+      delete_bar: 'Balken löschen', copy_day: 'Diesen Tag auf alle Tage kopieren', from: 'Von', to: 'Bis',
+      hint: 'Ziehen zum Anlegen · Balken ziehen zum Verschieben · Rand ziehen zum Ändern · Antippen für Details',
+      none: '—', on: 'Ein', off: 'Aus', open: 'Öffnen', close: 'Schließen', position: 'Position',
+      brightness: 'Helligkeit', temperature: 'Temperatur', value: 'Wert', option: 'Option',
+      activate: 'Aktivieren', run: 'Ausführen', lock: 'Sperren', unlock: 'Entsperren', press: 'Drücken',
+      start: 'Start', end: 'Ende', no_plans: 'Noch keine Pläne. Lege mit „Neuer Plan“ den ersten an.',
+      err_no_devices: 'Bitte mindestens ein Gerät mit einer Aktion „Beim Start“ wählen.',
+      err_no_bars: 'Bitte mindestens einen Balken anlegen.',
+      err_time: 'Ungültige Zeit oder Überschneidung mit einem anderen Balken.',
+      confirm_delete: 'Plan „{name}“ wirklich löschen?',
+      confirm_mode: 'Die Tage sind unterschiedlich. Für die neue Ansicht wird jeweils der erste Tag übernommen. Fortfahren?',
+      confirm_empty: 'Der Plan hat keine Balken mehr. Plan löschen?',
+      confirm_discard: 'Änderungen verwerfen?',
+      kind_range: 'Zeitraum', kind_point: 'Zeitpunkt', at: 'Um', own_actions: 'Eigene Aktionen für diesen Balken',
+      own_hint: 'Gilt nur für diesen Balken (an allen Tagen dieser Spalte). Die Tabelle unten gilt für alle anderen.',
+      readonly: 'Dieser Plan kann hier nicht bearbeitet werden ({reason}). Bitte mit der Scheduler Card bearbeiten.',
+      ro_time: 'Zeiten mit Sonnenstand', ro_cond: 'Bedingungen', ro_overlap: 'überschneidende Tage',
+      saving: 'Speichere …', loading: 'Lade Zeitpläne …',
+      no_component: 'Scheduler Component nicht gefunden. Bitte zuerst installieren (HACS → „Scheduler“).',
+      paused: 'pausiert', today: 'heute', tomorrow: 'morgen', plan: 'Plan', next: 'nächster Wechsel',
+      no_next: 'kein Termin',
+    },
+    en: {
+      days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+      daily: 'Daily', workdays: 'Mon–Fri', weekend: 'Sat–Sun',
+      mode_daily: 'Daily', mode_week: 'Mon–Fri / Sat–Sun', mode_single: 'Each day',
+      new_plan: 'New plan', edit_plan: 'Edit plan', name: 'Name', name_ph: 'e.g. Living room plugs',
+      devices: 'Devices & actions', device: 'Device', at_start: 'At start', at_end: 'At end',
+      add_device: 'Add device …', save: 'Save', cancel: 'Cancel', delete_plan: 'Delete plan',
+      delete_bar: 'Delete bar', copy_day: 'Copy this day to all days', from: 'From', to: 'To',
+      hint: 'Drag to create · drag a bar to move · drag an edge to resize · tap for details',
+      none: '—', on: 'On', off: 'Off', open: 'Open', close: 'Close', position: 'Position',
+      brightness: 'Brightness', temperature: 'Temperature', value: 'Value', option: 'Option',
+      activate: 'Activate', run: 'Run', lock: 'Lock', unlock: 'Unlock', press: 'Press',
+      start: 'start', end: 'end', no_plans: 'No plans yet. Create the first one with “New plan”.',
+      err_no_devices: 'Please choose at least one device with an action “At start”.',
+      err_no_bars: 'Please create at least one bar.',
+      err_time: 'Invalid time or overlap with another bar.',
+      confirm_delete: 'Really delete plan “{name}”?',
+      confirm_mode: 'The days differ. The new view takes the first day of each group. Continue?',
+      confirm_empty: 'The plan has no bars left. Delete the plan?',
+      confirm_discard: 'Discard changes?',
+      kind_range: 'Time range', kind_point: 'Point in time', at: 'At', own_actions: 'Own actions for this bar',
+      own_hint: 'Applies to this bar only (on all days of this column). The table below applies to all others.',
+      readonly: 'This plan cannot be edited here ({reason}). Please edit it with the Scheduler Card.',
+      ro_time: 'sun-based times', ro_cond: 'conditions', ro_overlap: 'overlapping days',
+      saving: 'Saving …', loading: 'Loading schedules …',
+      no_component: 'Scheduler Component not found. Please install it first (HACS → “Scheduler”).',
+      paused: 'paused', today: 'today', tomorrow: 'tomorrow', plan: 'Plan', next: 'next change',
+      no_next: 'nothing scheduled',
+    },
+  };
+
+  // ------------------------------------------------------------------ helpers
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const domainOf = (eid) => (typeof eid === 'string' && eid.includes('.') ? eid.split('.')[0] : '');
+  const t2m = (s) => {
+    const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(String(s == null ? '' : s));
+    if (!m) return null;
+    const v = Number(m[1]) * 60 + Number(m[2]);
+    return v <= 1440 ? v : null;
+  };
+  const m2t = (m) => {
+    const v = ((m % 1440) + 1440) % 1440;
+    return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}:00`;
+  };
+  const fmt = (m) => (m >= 1440 ? '24:00' : m2t(m).slice(0, 5));
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+
+  // ------------------------------------------------------------------ actions
+  const A = (type, service, field, extra) => Object.assign({ type, service, field: field || null }, extra || {});
+  const ONOFF = (d) => [A('on', `${d}.turn_on`), A('off', `${d}.turn_off`)];
+  const DOMAIN_ACTIONS = {
+    light: [A('on', 'light.turn_on'), A('off', 'light.turn_off'),
+      A('brightness', 'light.turn_on', 'brightness_pct', { min: 1, max: 100, step: 1, unit: '%', def: 50 })],
+    switch: ONOFF('switch'), input_boolean: ONOFF('input_boolean'), fan: ONOFF('fan'),
+    siren: ONOFF('siren'), humidifier: ONOFF('humidifier'), media_player: ONOFF('media_player'),
+    water_heater: ONOFF('water_heater'), remote: ONOFF('remote'),
+    automation: [A('on', 'automation.turn_on'), A('off', 'automation.turn_off'), A('run', 'automation.trigger')],
+    cover: [A('open', 'cover.open_cover'), A('close', 'cover.close_cover'),
+      A('position', 'cover.set_cover_position', 'position', { min: 0, max: 100, step: 1, unit: '%', def: 60 })],
+    valve: [A('open', 'valve.open_valve'), A('close', 'valve.close_valve'),
+      A('position', 'valve.set_valve_position', 'position', { min: 0, max: 100, step: 1, unit: '%', def: 50 })],
+    climate: [A('temperature', 'climate.set_temperature', 'temperature', { min: 5, max: 35, step: 0.5, unit: '°C', def: 21 }),
+      A('on', 'climate.turn_on'), A('off', 'climate.turn_off')],
+    scene: [A('activate', 'scene.turn_on')],
+    script: [A('run', 'script.turn_on')],
+    lock: [A('lock', 'lock.lock'), A('unlock', 'lock.unlock')],
+    button: [A('press', 'button.press')],
+    input_button: [A('press', 'input_button.press')],
+    input_number: [A('value', 'input_number.set_value', 'value', { step: 'any', def: 0 })],
+    number: [A('value', 'number.set_value', 'value', { step: 'any', def: 0 })],
+    input_select: [A('option', 'input_select.select_option', 'option', { text: true, def: '' })],
+    select: [A('option', 'select.select_option', 'option', { text: true, def: '' })],
+  };
+  const GENERIC = [A('on', 'homeassistant.turn_on'), A('off', 'homeassistant.turn_off')];
+  const SUPPORTED = new Set(Object.keys(DOMAIN_ACTIONS));
+  const actionsFor = (eid) => DOMAIN_ACTIONS[domainOf(eid)] || GENERIC;
+  const OFF_SERVICES = new Set(['turn_off', 'close_cover', 'close_valve']);
+  const isOffLike = (acts) => acts.length > 0 && acts.every((a) => OFF_SERVICES.has(String(a.service || '').split('.')[1]));
+
+  const defaultSpec = (eid, which) => {
+    const list = actionsFor(eid);
+    const def = which === 'start' ? list[0] : list.find((a) => a.type === 'off' || a.type === 'close');
+    if (!def) return null;
+    return def.field ? { type: def.type, value: def.def } : { type: def.type };
+  };
+
+  /** spec -> scheduler action */
+  const encode = (eid, spec) => {
+    if (spec.type === 'raw') return clone(spec.action);
+    const def = actionsFor(eid).find((a) => a.type === spec.type);
+    if (!def) return null;
+    const data = {};
+    if (def.field) {
+      let v = spec.value;
+      if (!def.text && v !== '' && v != null && !Number.isNaN(Number(v))) v = Number(v);
+      data[def.field] = v;
+    }
+    return { service: def.service, entity_id: eid, service_data: data };
+  };
+
+  /** scheduler action -> {eid, spec} */
+  const decode = (a) => {
+    const eid = typeof a.entity_id === 'string' ? a.entity_id : '';
+    const data = a.service_data || {};
+    const keys = Object.keys(data);
+    if (eid) {
+      for (const def of actionsFor(eid)) {
+        if (def.service !== a.service) continue;
+        if (def.field ? keys.length === 1 && keys[0] === def.field : keys.length === 0) {
+          return { eid, spec: def.field ? { type: def.type, value: data[def.field] } : { type: def.type } };
+        }
+      }
+    }
+    return { eid, spec: { type: 'raw', action: clone(a) } };
+  };
+
+  const canon = (a) => {
+    const d = a.service_data || {};
+    const sd = {};
+    Object.keys(d).sort().forEach((k) => { sd[k] = d[k]; });
+    return JSON.stringify([a.service || '', a.entity_id == null ? null : a.entity_id, sd]);
+  };
+  const canonList = (list) => JSON.stringify((list || []).map(canon).sort());
+
+  // ------------------------------------------------------------------ model
+  const expandDays = (weekdays) => {
+    const s = new Set();
+    for (const w of weekdays || []) {
+      if (w === 'daily') DAYS.forEach((d) => s.add(d));
+      else if (w === 'workday') DAYS.slice(0, 5).forEach((d) => s.add(d));
+      else if (w === 'weekend') DAYS.slice(5).forEach((d) => s.add(d));
+      else if (DAYS.includes(w)) s.add(w);
+    }
+    return [...s].map((d) => DAYS.indexOf(d)).sort((a, b) => a - b);
+  };
+
+  function planFromItems(group) {
+    const plan = {
+      key: group.key, tag: group.tag,
+      name: (group.items.find((i) => i.name) || {}).name || '',
+      schedules: group.items.map((i) => ({ id: i.schedule_id, entity_id: i.entity_id, enabled: i.enabled, tags: i.tags || [], item: i })),
+      days: DAYS.map(() => []), devices: [], readonly: null,
+    };
+    const dayEnds = DAYS.map(() => new Map());
+    const claimed = DAYS.map(() => false);
+
+    for (const it of group.items) {
+      const slots = it.timeslots || [];
+      const legacy = !group.tag && slots.length > 0 && slots.every((s) => s.stop);
+      const bars = [];
+      const ends = [];
+      for (const s of slots) {
+        if (s.conditions && s.conditions.length) plan.readonly = 'ro_cond';
+        const a = t2m(s.start);
+        const b = s.stop ? t2m(s.stop) : null;
+        if (a == null || (s.stop && b == null)) { plan.readonly = 'ro_time'; continue; }
+        const acts = s.actions || [];
+        if (s.stop && !(legacy && isOffLike(acts))) {
+          let e = b;
+          if (e === 0) e = 1440;
+          if (e <= a) { plan.readonly = 'ro_time'; continue; }
+          bars.push(e - a === 1 ? { s: a, e, pt: true, start: acts } : { s: a, e, start: acts });
+        } else {
+          ends.push({ m: a, acts });
+        }
+      }
+      for (const d of expandDays(it.weekdays)) {
+        if (claimed[d]) plan.readonly = 'ro_overlap';
+        claimed[d] = true;
+        plan.days[d] = bars.map((x) => Object.assign({ s: x.s, e: x.e, start: x.start }, x.pt ? { pt: true } : {}));
+        for (const en of ends) dayEnds[d].set(en.m, en.acts);
+      }
+    }
+
+    // attach end actions (null = adjacent to next bar, inherits plan default)
+    for (let d = 0; d < 7; d++) {
+      const bars = plan.days[d].sort((x, y) => x.s - y.s);
+      bars.forEach((bar, i) => {
+        if (bar.pt) { bar.end = null; return; }
+        const nd = (d + 1) % 7;
+        const found = bar.e < 1440 ? dayEnds[d].get(bar.e) : dayEnds[nd].get(0);
+        const adjacent = bar.e < 1440 ? !!(bars[i + 1] && bars[i + 1].s === bar.e) : !!(plan.days[nd][0] && plan.days[nd].some((x) => x.s === 0));
+        bar.end = found || (adjacent ? null : []);
+      });
+    }
+
+    // plan-wide default actions = most common start / end action lists
+    const all = plan.days.flat();
+    const ranges = all.filter((b) => !b.pt);
+    const common = (key) => {
+      const cnt = new Map();
+      for (const b of key === 'end' && ranges.length ? ranges : all) {
+        if (b[key] == null) continue;
+        const k = canonList(b[key]);
+        const c = cnt.get(k) || { n: 0, v: b[key] };
+        c.n++;
+        cnt.set(k, c);
+      }
+      let best = null;
+      for (const c of cnt.values()) if (!best || c.n > best.n) best = c;
+      return best ? best.v : [];
+    };
+    const cs = common('start');
+    const ce = common('end');
+    const devOf = (eid) => {
+      let d = eid ? plan.devices.find((x) => x.entity === eid) : null;
+      if (!d) { d = { entity: eid, start: null, end: null }; plan.devices.push(d); }
+      return d;
+    };
+    for (const a of cs) { const r = decode(a); devOf(r.eid).start = r.spec; }
+    for (const a of ce) { const r = decode(a); devOf(r.eid).end = r.spec; }
+    const csK = canonList(cs);
+    const ceK = canonList(ce);
+    for (const b of all) {
+      if (canonList(b.start) !== csK || (b.end != null && canonList(b.end) !== ceK)) {
+        b.custom = { start: b.start, end: b.pt ? [] : b.end == null ? ce : b.end };
+      }
+      delete b.start;
+      delete b.end;
+    }
+    return plan;
+  }
+
+  function buildPlans(items) {
+    const groups = new Map();
+    for (const it of items || []) {
+      const tag = (it.tags || []).find((t) => t.startsWith(TAG_PREFIX)) || null;
+      const key = tag || `id:${it.schedule_id}`;
+      if (!groups.has(key)) groups.set(key, { key, tag, items: [] });
+      groups.get(key).items.push(it);
+    }
+    return [...groups.values()].map(planFromItems);
+  }
+
+  const dayKey = (bars) => JSON.stringify(bars.map((b) => [b.s, b.e, b.pt ? 1 : 0, b.custom ? canonList(b.custom.start) + canonList(b.custom.end) : '']));
+
+  function detectMode(days) {
+    const k = days.map(dayKey);
+    if (k.every((x) => x === k[0])) return 'daily';
+    if (k.slice(0, 5).every((x) => x === k[0]) && k[5] === k[6]) return 'week';
+    return 'single';
+  }
+  const GROUPS = {
+    daily: [[0, 1, 2, 3, 4, 5, 6]],
+    week: [[0, 1, 2, 3, 4], [5, 6]],
+    single: [[0], [1], [2], [3], [4], [5], [6]],
+  };
+
+  /** plan -> [{weekdays, timeslots}] for scheduler.add / scheduler.edit */
+  function planToSchedules(plan) {
+    const startA = plan.devices.filter((d) => d.start).map((d) => encode(d.entity, d.start)).filter(Boolean);
+    const endA = plan.devices.filter((d) => d.end).map((d) => encode(d.entity, d.end)).filter(Boolean);
+    const sOf = (b) => (b.custom ? b.custom.start : startA);
+    const eOf = (b) => (b.custom && b.custom.end ? b.custom.end : endA);
+
+    const perDay = plan.days.map((barsIn, d) => {
+      const bars = [...barsIn].sort((x, y) => x.s - y.s);
+      const prev = plan.days[(d + 6) % 7];
+      const prevLast = prev.reduce((m, b) => (!m || b.e > m.e ? b : m), null);
+      const slots = [];
+      if (prevLast && !prevLast.pt && prevLast.e === 1440 && !(bars[0] && bars[0].s === 0)) {
+        const ea = eOf(prevLast);
+        if (ea.length) slots.push({ start: '00:00:00', actions: clone(ea) });
+      }
+      bars.forEach((b, i) => {
+        slots.push({ start: m2t(b.s), stop: m2t(b.e), actions: clone(sOf(b)) });
+        const next = bars[i + 1];
+        if (!b.pt && b.e < 1440 && !(next && next.s === b.e)) {
+          const ea = eOf(b);
+          if (ea.length) slots.push({ start: m2t(b.e), actions: clone(ea) });
+        }
+      });
+      slots.sort((x, y) => t2m(x.start) - t2m(y.start));
+      return slots;
+    });
+
+    const groups = new Map();
+    perDay.forEach((slots, d) => {
+      if (!slots.length) return;
+      const k = JSON.stringify(slots);
+      if (!groups.has(k)) groups.set(k, { days: [], timeslots: slots });
+      groups.get(k).days.push(d);
+    });
+    return [...groups.values()].map((g) => ({
+      weekdays: g.days.length === 7 ? ['daily'] : g.days.map((d) => DAYS[d]),
+      timeslots: g.timeslots,
+    }));
+  }
+
+  function validatePlan(plan) {
+    if (!plan.days.some((b) => b.length)) return 'err_no_bars';
+    const hasStart = plan.devices.some((d) => d.start);
+    const allCustom = plan.days.flat().every((b) => b.custom && b.custom.start && b.custom.start.length);
+    if (!hasStart && !allCustom) return 'err_no_devices';
+    return null;
+  }
+
+  // ------------------------------------------------------------------ styles
+  const CARD_CSS = `
+    :host { display:block; }
+    ha-card { padding: 12px 16px 14px; }
+    .hdr { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+    .hdr h1 { font-size: 1.15em; font-weight: 500; margin: 0; flex: 1; color: var(--primary-text-color); }
+    .btn { font: inherit; border: 1px solid var(--divider-color); background: transparent; color: var(--primary-color);
+      border-radius: 18px; padding: 5px 12px; cursor: pointer; font-size: .9em; }
+    .btn:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+    .axis { display:grid; grid-template-columns: var(--lw) 1fr; font-size:.7em; color: var(--secondary-text-color); margin: 2px 0 0; }
+    .axis .ticks { position:relative; height: 12px; }
+    .axis .ticks span { position:absolute; transform: translateX(-50%); }
+    .axis .ticks span:first-child { transform:none; } .axis .ticks span:last-child { transform: translateX(-100%); }
+    .plan { padding: 8px 0 6px; border-top: 1px solid var(--divider-color); cursor: pointer; }
+    .plan:first-of-type { border-top: none; }
+    .plan.off .tk .b { opacity: .35; }
+    .ph { display:flex; align-items:center; gap: 10px; margin-bottom: 5px; }
+    .pt { flex:1; min-width:0; }
+    .pn { font-weight: 500; color: var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .ps { font-size: .8em; color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .tr { display:grid; grid-template-columns: var(--lw) 1fr; align-items:center; margin: 2px 0; }
+    .tl { font-size: .75em; color: var(--secondary-text-color); }
+    .tk { position:relative; height: 14px; border-radius: 7px; overflow:hidden;
+      background: var(--sbc-track-color, color-mix(in srgb, var(--primary-text-color) 8%, transparent)); }
+    .tk .b { position:absolute; top:0; bottom:0; background: var(--sbc-bar-color, var(--primary-color)); border-radius: 7px; }
+    .tk .b.c { background: repeating-linear-gradient(45deg, var(--sbc-bar-color, var(--primary-color)) 0 5px, color-mix(in srgb, var(--sbc-bar-color, var(--primary-color)) 70%, white) 5px 10px); }
+    .tk .b.p { width: 8px !important; margin-left: -4px; border-radius: 50%; top: 3px; bottom: 3px; }
+    .tk .now { position:absolute; top:-1px; bottom:-1px; width:2px; background: var(--error-color, #db4437); border-radius:1px; }
+    .tg { position:relative; width:36px; height:20px; flex:none; }
+    .tg input { opacity:0; width:100%; height:100%; margin:0; position:absolute; cursor:pointer; z-index:1; }
+    .tg span { position:absolute; inset:0; border-radius:10px; background: var(--disabled-color, #bdbdbd); transition: background .2s; }
+    .tg span::after { content:''; position:absolute; left:2px; top:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition: transform .2s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+    .tg input:checked + span { background: var(--primary-color); }
+    .tg input:checked + span::after { transform: translateX(16px); }
+    .msg { color: var(--secondary-text-color); font-size: .9em; padding: 8px 0; }
+    .ro { font-size:.75em; color: var(--warning-color, #ffa600); }
+  `;
+
+  const EDITOR_CSS = `
+    :host { all: initial; }
+    * { box-sizing: border-box; }
+    .bd { position:fixed; inset:0; background: rgba(0,0,0,.45); z-index: 9998; }
+    .dlg { position:fixed; z-index: 9999; left:50%; top:50%; transform: translate(-50%,-50%);
+      width: min(760px, 100vw); max-height: 100dvh; display:flex; flex-direction:column;
+      background: var(--card-background-color, var(--ha-card-background, #fff)); color: var(--primary-text-color, #212121);
+      font-family: var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif); font-size: 14px;
+      border-radius: var(--ha-dialog-border-radius, 24px); box-shadow: 0 10px 40px rgba(0,0,0,.35); overflow:hidden; }
+    @media (max-width: 600px) { .dlg { width:100vw; height:100dvh; border-radius:0; } }
+    header { display:flex; align-items:center; padding: 14px 18px 6px; gap: 8px; }
+    header h2 { flex:1; margin:0; font-size: 1.3em; font-weight: 500; }
+    .x { border:none; background:transparent; font-size: 22px; cursor:pointer; color: inherit; width:36px; height:36px; border-radius:50%; }
+    .x:hover { background: rgba(127,127,127,.15); }
+    .body { overflow:auto; padding: 4px 18px 12px; flex:1; }
+    footer { display:flex; gap:8px; padding: 10px 18px 14px; border-top: 1px solid var(--divider-color, #e0e0e0); align-items:center; }
+    .sp { flex:1; }
+    button.b { font: inherit; border-radius: 18px; padding: 7px 16px; cursor:pointer; border: 1px solid var(--divider-color, #ccc);
+      background: transparent; color: var(--primary-color, #03a9f4); }
+    button.b:hover { background: color-mix(in srgb, var(--primary-color, #03a9f4) 10%, transparent); }
+    button.b.p { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); border-color: transparent; }
+    button.b.p:disabled { opacity:.5; cursor: default; }
+    button.b.d { color: var(--error-color, #db4437); }
+    label.f { display:flex; flex-direction:column; gap:4px; font-size: .85em; color: var(--secondary-text-color, #727272); margin: 6px 0 10px; }
+    input, select { font: inherit; font-size: 14px; color: var(--primary-text-color, #212121); background: var(--input-fill-color, rgba(127,127,127,.08));
+      border: 1px solid var(--divider-color, #ccc); border-radius: 8px; padding: 7px 9px; min-width:0; }
+    input:focus, select:focus { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -1px; }
+    .seg { display:inline-flex; border: 1px solid var(--divider-color, #ccc); border-radius: 18px; overflow:hidden; margin-bottom: 6px; flex-wrap: wrap; }
+    .seg button { font: inherit; border:none; background:transparent; color: inherit; padding: 6px 14px; cursor:pointer; }
+    .seg button + button { border-left: 1px solid var(--divider-color, #ccc); }
+    .seg button.on { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
+    .hint { font-size: .78em; color: var(--secondary-text-color, #727272); margin: 2px 0 8px; }
+    .grid { user-select:none; -webkit-user-select:none; }
+    .gh, .gb { display:grid; grid-template-columns: 38px repeat(var(--n), 1fr); gap: 4px; }
+    .ch { text-align:center; font-size:.85em; font-weight:500; padding: 2px 0 4px; }
+    .tc { position:relative; }
+    .hl { position:absolute; right:4px; font-size: 10px; color: var(--secondary-text-color, #727272); transform: translateY(-50%); }
+    .col { position:relative; border-radius: 6px; touch-action: none; cursor: crosshair;
+      background-color: color-mix(in srgb, var(--primary-text-color, #000) 4%, transparent);
+      background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--h) - 1px), color-mix(in srgb, var(--primary-text-color, #000) 10%, transparent) calc(var(--h) - 1px), color-mix(in srgb, var(--primary-text-color, #000) 10%, transparent) var(--h)); }
+    .col .bar { position:absolute; left:3px; right:3px; border-radius: 6px; cursor: grab; overflow:hidden;
+      background: var(--sbc-bar-color, var(--primary-color, #03a9f4)); color: var(--text-primary-color, #fff);
+      box-shadow: 0 1px 3px rgba(0,0,0,.25); font-size: 11px; line-height: 1.2; padding: 2px 4px; }
+    .col .bar.c { background: repeating-linear-gradient(45deg, var(--sbc-bar-color, var(--primary-color, #03a9f4)) 0 6px, color-mix(in srgb, var(--sbc-bar-color, var(--primary-color, #03a9f4)) 70%, white) 6px 12px); }
+    .col .bar.sel { outline: 2px solid var(--primary-text-color, #000); outline-offset: 1px; }
+    .col .bar::before, .col .bar::after { content:''; position:absolute; left:30%; right:30%; height:3px; border-radius:2px; background: rgba(255,255,255,.7); }
+    .col .bar::before { top:2px; } .col .bar::after { bottom:2px; }
+    .col .bar span { display:block; padding-top: 3px; white-space:nowrap; overflow:hidden; text-overflow: ellipsis; }
+    .col .bar.pt { height: 18px; left: 3px; right: auto; min-width: 58px; border-radius: 9px; padding: 0 8px 0 18px; display:flex; align-items:center; }
+    .col .bar.pt::before { left: 6px; right: auto; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+    .col .bar.pt::after { display: none; }
+    .col .bar.pt span { padding: 0; }
+    .col .now { position:absolute; left:0; right:0; height:2px; background: var(--error-color, #db4437); pointer-events:none; }
+    .panel { margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, transparent);
+      display:flex; flex-wrap:wrap; gap: 8px 12px; align-items:center; }
+    .panel label { display:flex; align-items:center; gap:6px; font-size:.9em; }
+    .panel .note { flex-basis:100%; font-size:.8em; color: var(--secondary-text-color, #727272); margin-top: -4px; }
+    .panel .devs, .panel .add { flex-basis:100%; margin-top: 0; }
+    .panel .own { flex-basis:100%; cursor:pointer; }
+    .seg.sm { margin: 0; } .seg.sm button { padding: 4px 10px; font-size: .9em; }
+    .devs.np { grid-template-columns: minmax(0,1.3fr) minmax(0,2fr) 32px; }
+    h3 { font-size: 1em; font-weight: 500; margin: 16px 0 6px; }
+    .devs { display:grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) 32px; gap: 6px 8px; align-items:center; }
+    .devs .hd { font-size: .78em; color: var(--secondary-text-color, #727272); }
+    .dn { min-width:0; } .dn div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .dn small { color: var(--secondary-text-color, #727272); font-size: .75em; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .act { display:flex; gap:4px; min-width:0; } .act select { flex:1; } .act input { width: 70px; flex:none; }
+    .rm { border:none; background:transparent; color: var(--secondary-text-color, #727272); font-size:18px; cursor:pointer; border-radius:50%; width:32px; height:32px; }
+    .rm:hover { background: rgba(127,127,127,.15); }
+    .add { margin-top: 8px; width: 100%; }
+    .err { color: var(--error-color, #db4437); font-size: .9em; min-height: 1.2em; margin-top: 8px; }
+    @media (max-width: 600px) {
+      .devs { grid-template-columns: minmax(0,1fr) 32px; grid-auto-flow: row dense; }
+      .devs .hd { display:none; }
+      .devs .dn, .devs .act { grid-column: 1 / 2; }
+      .devs .dn { margin-top: 6px; }
+      .devs .act::before { content: attr(data-l); font-size:.75em; color: var(--secondary-text-color, #727272); min-width: 70px; align-self:center; }
+      .devs .rm { grid-column: 2 / 3; grid-row: span 3; align-self: start; margin-top: 6px; }
+      .devs.np { grid-template-columns: minmax(0,1fr) 32px; }
+      .devs.np .rm { grid-row: span 2; }
+    }
+  `;
+
+  // ------------------------------------------------------------------ editor dialog
+  class SbcEditor {
+    constructor(card, plan, isNew) {
+      this.card = card;
+      this.isNew = isNew;
+      this.plan = clone(Object.assign({}, plan, { schedules: plan.schedules.map((s) => ({ id: s.id, entity_id: s.entity_id, tags: s.tags })) }));
+      this.orig = JSON.stringify({ n: this.plan.name, d: this.plan.days, v: this.plan.devices });
+      this.mode = detectMode(this.plan.days);
+      this.sel = null;
+      this.snap = Number(card._config.snap) || 15;
+      this.host = document.createElement('div');
+      this.host.setAttribute('data-sbc-editor', '');
+      this.root = this.host.attachShadow({ mode: 'open' });
+      // inherit HA theme variables from the card
+      const cs = getComputedStyle(card);
+      ['--primary-color', '--primary-text-color', '--secondary-text-color', '--card-background-color', '--ha-card-background',
+        '--divider-color', '--error-color', '--text-primary-color', '--disabled-color', '--input-fill-color', '--sbc-bar-color']
+        .forEach((v) => { const val = cs.getPropertyValue(v); if (val) this.host.style.setProperty(v, val.trim()); });
+      document.body.appendChild(this.host);
+      this._onKey = (e) => { if (e.key === 'Escape') this.tryClose(); };
+      window.addEventListener('keydown', this._onKey);
+      this.render();
+    }
+
+    t(k, vars) { return this.card.t(k, vars); }
+    get hass() { return this.card._hass; }
+    ename(eid) { const s = this.hass && this.hass.states[eid]; return (s && s.attributes.friendly_name) || eid || ''; }
+
+    dirty() { return JSON.stringify({ n: this.plan.name, d: this.plan.days, v: this.plan.devices }) !== this.orig; }
+    tryClose() { if (!this.dirty() || window.confirm(this.t('confirm_discard'))) this.close(); }
+    close() {
+      window.removeEventListener('keydown', this._onKey);
+      this.host.remove();
+      this.card._editor = null;
+    }
+
+    hourH() { return clamp(Math.round((window.innerHeight * 0.5) / 24), 14, 26); }
+    groups() { return GROUPS[this.mode]; }
+    colBars(ci) { return this.plan.days[this.groups()[ci][0]]; }
+    commitCol(ci) {
+      const g = this.groups()[ci];
+      const bars = this.plan.days[g[0]].sort((a, b) => a.s - b.s);
+      for (const d of g.slice(1)) this.plan.days[d] = clone(bars);
+    }
+    colLabel(g) {
+      const T = this.t('days');
+      if (g.length === 7) return this.t('daily');
+      if (g.length === 5) return this.t('workdays');
+      if (g.length === 2) return this.t('weekend');
+      return T[g[0]];
+    }
+
+    render() {
+      const t = (k) => esc(this.t(k));
+      this.root.innerHTML = `
+        <style>${EDITOR_CSS}</style>
+        <div class="bd"></div>
+        <div class="dlg" role="dialog" aria-modal="true">
+          <header><h2>${t(this.isNew ? 'new_plan' : 'edit_plan')}</h2><button class="x" id="x" aria-label="${t('cancel')}">×</button></header>
+          <div class="body">
+            <label class="f">${t('name')}<input id="name" placeholder="${t('name_ph')}" value="${esc(this.plan.name)}"></label>
+            <div class="seg" id="mode">
+              ${['daily', 'week', 'single'].map((m) => `<button data-m="${m}" class="${this.mode === m ? 'on' : ''}">${t('mode_' + m)}</button>`).join('')}
+            </div>
+            <div class="hint">${t('hint')}</div>
+            <div id="grid"></div>
+            <div id="panel"></div>
+            <h3>${t('devices')}</h3>
+            <div id="devices"></div>
+            <div class="err" id="err"></div>
+          </div>
+          <footer>
+            ${this.isNew ? '' : `<button class="b d" id="del">${t('delete_plan')}</button>`}
+            <span class="sp"></span>
+            <button class="b" id="cancel">${t('cancel')}</button>
+            <button class="b p" id="save">${t('save')}</button>
+          </footer>
+        </div>`;
+      const $ = (id) => this.root.getElementById(id);
+      $('x').onclick = () => this.tryClose();
+      $('cancel').onclick = () => this.tryClose();
+      $('save').onclick = () => this.save();
+      if ($('del')) $('del').onclick = () => this.del();
+      $('name').oninput = (e) => { this.plan.name = e.target.value; };
+      $('mode').onclick = (e) => { const b = e.target.closest('button'); if (b) this.setMode(b.dataset.m); };
+      $('grid').addEventListener('pointerdown', (e) => this.onDown(e));
+      this.renderGrid();
+      this.renderPanel();
+      this.renderDevices();
+    }
+
+    setMode(m) {
+      if (m === this.mode) return;
+      const target = GROUPS[m];
+      const differs = target.some((g) => g.some((d) => dayKey(this.plan.days[d]) !== dayKey(this.plan.days[g[0]])));
+      if (differs && !window.confirm(this.t('confirm_mode'))) return;
+      for (const g of target) for (const d of g.slice(1)) this.plan.days[d] = clone(this.plan.days[g[0]]);
+      this.mode = m;
+      this.sel = null;
+      this.root.querySelectorAll('#mode button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+      this.renderGrid();
+      this.renderPanel();
+    }
+
+    renderGrid() {
+      const H = this.hourH();
+      const gs = this.groups();
+      const now = new Date();
+      const today = (now.getDay() + 6) % 7;
+      const nowM = now.getHours() * 60 + now.getMinutes();
+      const hours = [];
+      for (let h = 1; h < 24; h++) if (H >= 18 || h % 2 === 0) hours.push(`<div class="hl" style="top:${h * H}px">${String(h).padStart(2, '0')}</div>`);
+      this.root.getElementById('grid').innerHTML = `
+        <div class="grid" style="--h:${H}px;--n:${gs.length}">
+          <div class="gh"><div></div>${gs.map((g) => `<div class="ch">${esc(this.colLabel(g))}</div>`).join('')}</div>
+          <div class="gb">
+            <div class="tc" style="height:${24 * H}px">${hours.join('')}</div>
+            ${gs.map((g, ci) => `<div class="col" data-col="${ci}" style="height:${24 * H}px">${this.colHtml(ci)}${g.includes(today) ? `<div class="now" style="top:${(nowM / 60) * H}px"></div>` : ''}</div>`).join('')}
+          </div>
+        </div>`;
+    }
+
+    colHtml(ci) {
+      const H = this.hourH();
+      return this.colBars(ci).map((b, i) => {
+        const sel = this.sel && this.sel.ci === ci && this.sel.bar === b;
+        if (b.pt) return `<div class="bar pt${b.custom ? ' c' : ''}${sel ? ' sel' : ''}" data-i="${i}" style="top:${(b.s / 60) * H - 9}px"><span>${fmt(b.s)}</span></div>`;
+        const h = ((b.e - b.s) / 60) * H;
+        return `<div class="bar${b.custom ? ' c' : ''}${sel ? ' sel' : ''}" data-i="${i}" style="top:${(b.s / 60) * H}px;height:${h}px">${h >= 16 ? `<span>${fmt(b.s)}–${fmt(b.e)}</span>` : ''}</div>`;
+      }).join('');
+    }
+
+    refreshCol(col, ci) {
+      const now = col.querySelector('.now');
+      col.innerHTML = this.colHtml(ci);
+      if (now) col.appendChild(now);
+    }
+
+    onDown(e) {
+      const col = e.target.closest('.col');
+      if (!col || e.button > 0) return;
+      e.preventDefault();
+      const ci = Number(col.dataset.col);
+      const bars = this.colBars(ci);
+      const H = this.hourH();
+      const snap = this.snap;
+      const rect = col.getBoundingClientRect();
+      const rawMin = (y) => ((y - rect.top) / H) * 60;
+      const snapMin = (y) => clamp(Math.round(rawMin(y) / snap) * snap, 0, 1440);
+      const barEl = e.target.closest('.bar');
+      let op;
+      if (barEl) {
+        const b = bars[Number(barEl.dataset.i)];
+        const br = barEl.getBoundingClientRect();
+        const off = e.clientY - br.top;
+        const edge = Math.min(10, br.height / 3);
+        op = { kind: b.pt ? 'mv' : off < edge ? 'rs' : off > br.height - edge ? 're' : 'mv', bar: b, orig: { s: b.s, e: b.e }, y0: e.clientY, moved: false };
+      } else {
+        const m0 = clamp(Math.floor(rawMin(e.clientY) / snap) * snap, 0, 1440 - snap);
+        let lo = 0;
+        let hi = 1440;
+        for (const b of bars) {
+          if (b.e <= m0) lo = Math.max(lo, b.e);
+          else if (b.s > m0) hi = Math.min(hi, b.s);
+          else return; // inside a bar (rounding)
+        }
+        if (hi - m0 < snap) return;
+        const nb = { s: m0, e: m0 + snap };
+        bars.push(nb);
+        bars.sort((a, b) => a.s - b.s);
+        op = { kind: 'new', bar: nb, anchor: m0, lo, hi, y0: e.clientY, moved: false };
+      }
+      col.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        if (Math.abs(ev.clientY - op.y0) > 3) op.moved = true;
+        if (!op.moved) return;
+        const b = op.bar;
+        const i = bars.indexOf(b);
+        const lo = op.kind === 'new' ? op.lo : (bars[i - 1] ? bars[i - 1].e : 0);
+        const hi = op.kind === 'new' ? op.hi : (bars[i + 1] ? bars[i + 1].s : 1440);
+        const m = snapMin(ev.clientY);
+        if (op.kind === 'mv') {
+          const dur = op.orig.e - op.orig.s;
+          const d = Math.round((((ev.clientY - op.y0) / H) * 60) / snap) * snap;
+          b.s = clamp(op.orig.s + d, lo, hi - dur);
+          b.e = b.s + dur;
+        } else if (op.kind === 'rs') {
+          b.s = clamp(m, lo, b.e - snap);
+        } else if (op.kind === 're') {
+          b.e = clamp(m, b.s + snap, hi);
+        } else if (m > op.anchor) {
+          b.s = op.anchor;
+          b.e = clamp(m, op.anchor + snap, hi);
+        } else {
+          b.s = clamp(m, lo, op.anchor);
+          b.e = Math.min(op.anchor + snap, hi);
+        }
+        this.refreshCol(col, ci);
+      };
+      const up = () => {
+        col.removeEventListener('pointermove', move);
+        col.removeEventListener('pointerup', up);
+        col.removeEventListener('pointercancel', up);
+        if (op.kind === 'new' && !op.moved) op.bar.e = Math.min(op.anchor + 60, op.hi);
+        if (!op.moved && op.kind !== 'new' && this.sel && this.sel.bar === op.bar) this.sel = null;
+        else this.sel = { ci, bar: op.bar };
+        this.commitCol(ci);
+        this.renderGrid();
+        this.renderPanel();
+      };
+      col.addEventListener('pointermove', move);
+      col.addEventListener('pointerup', up);
+      col.addEventListener('pointercancel', up);
+    }
+
+    renderPanel() {
+      const el = this.root.getElementById('panel');
+      const s = this.sel;
+      if (!s || !this.colBars(s.ci).includes(s.bar)) { this.sel = null; el.innerHTML = ''; return; }
+      const b = s.bar;
+      const t = (k) => esc(this.t(k));
+      const nbrs = () => {
+        const bars = this.colBars(s.ci);
+        const i = bars.indexOf(b);
+        return { lo: bars[i - 1] ? bars[i - 1].e : 0, hi: bars[i + 1] ? bars[i + 1].s : 1440 };
+      };
+      const rows = b.custom ? this.customRows(b) : [];
+      const rowHtml = rows.map((d, i) => `
+        <div class="dn"><div>${esc(d.entity ? this.ename(d.entity) : this.specLabel('', d.start || d.end || { type: 'raw', action: {} }))}</div><small>${esc(d.entity)}</small></div>
+        ${this.actCell(d, i, 'start')}
+        ${b.pt ? '' : this.actCell(d, i, 'end')}
+        <button class="rm" data-rm="${i}" title="×">×</button>`).join('');
+      el.innerHTML = `<div class="panel">
+          <div class="seg sm" id="pkind"><button data-k="r" class="${b.pt ? '' : 'on'}">${t('kind_range')}</button><button data-k="p" class="${b.pt ? 'on' : ''}">${t('kind_point')}</button></div>
+          ${b.pt
+            ? `<label>${t('at')} <input type="time" id="ps" step="300" value="${fmt(b.s)}"></label>`
+            : `<label>${t('from')} <input type="time" id="ps" step="300" value="${fmt(b.s)}"></label>
+               <label>${t('to')} <input type="time" id="pe" step="300" value="${b.e >= 1440 ? '00:00' : fmt(b.e)}"></label>`}
+          <button class="b d" id="pdel">${t('delete_bar')}</button>
+          ${this.mode !== 'daily' ? `<button class="b" id="pcopy">${t('copy_day')}</button>` : ''}
+          <label class="own"><input type="checkbox" id="pown" ${b.custom ? 'checked' : ''}> ${t('own_actions')}</label>
+          ${b.custom ? `<div class="note">${t('own_hint')}</div>
+            <div class="devs${b.pt ? ' np' : ''}" id="pdevs">${rowHtml}</div>
+            <input class="add" id="padd" list="sbc-ents" placeholder="${t('add_device')}" autocomplete="off">` : ''}
+        </div>`;
+      const $ = (id) => this.root.getElementById(id);
+      const onTime = () => {
+        const ns = t2m($('ps').value);
+        let ne = b.pt ? (ns == null ? null : ns + 1) : t2m($('pe').value);
+        if (ne === 0) ne = 1440;
+        const { lo, hi } = nbrs();
+        if (ns == null || ne == null || ns >= ne || ns < lo || ne > hi) { this.showErr('err_time'); this.renderPanel(); return; }
+        this.showErr(null);
+        b.s = ns; b.e = ne;
+        this.commitCol(s.ci);
+        this.renderGrid();
+      };
+      $('ps').onchange = onTime;
+      if ($('pe')) $('pe').onchange = onTime;
+      $('pkind').onclick = (e) => {
+        const k = e.target.closest('button') && e.target.closest('button').dataset.k;
+        if (!k || (k === 'p') === !!b.pt) return;
+        if (k === 'p') {
+          b.pt = true;
+          b.e = b.s + 1;
+          if (b.custom) b.custom.end = [];
+        } else {
+          const { hi } = nbrs();
+          const ne = Math.min(b.s + 60, hi);
+          if (ne - b.s < 2) { this.showErr('err_time'); return; }
+          delete b.pt;
+          b.e = ne;
+        }
+        this.showErr(null);
+        this.commitCol(s.ci);
+        this.renderGrid();
+        this.renderPanel();
+      };
+      $('pown').onchange = () => {
+        if ($('pown').checked) this.setCustom(b, clone(this.plan.devices));
+        else { delete b.custom; this.commitCol(s.ci); }
+        this.renderGrid();
+        this.renderPanel();
+      };
+      if (b.custom) {
+        const box = $('pdevs');
+        box.querySelectorAll('select[data-s]').forEach((sel) => {
+          sel.onchange = () => {
+            const [i, which] = sel.dataset.s.split(':');
+            const dev = rows[Number(i)];
+            if (!sel.value) dev[which] = null;
+            else if (sel.value !== 'raw') {
+              const def = actionsFor(dev.entity).find((a) => a.type === sel.value);
+              dev[which] = def.field ? { type: def.type, value: def.def } : { type: def.type };
+            }
+            this.setCustom(b, rows);
+            this.renderPanel();
+          };
+        });
+        box.querySelectorAll('input[data-v]').forEach((inp) => {
+          inp.onchange = () => {
+            const [i, which] = inp.dataset.v.split(':');
+            rows[Number(i)][which].value = inp.value;
+            this.setCustom(b, rows);
+          };
+        });
+        box.querySelectorAll('[data-rm]').forEach((btn) => {
+          btn.onclick = () => { rows.splice(Number(btn.dataset.rm), 1); this.setCustom(b, rows); this.renderPanel(); };
+        });
+        const add = $('padd');
+        const tryAdd = () => {
+          const v = add.value.trim();
+          const states = (this.hass && this.hass.states) || {};
+          if (!states[v] || rows.some((d) => d.entity === v)) return;
+          rows.push({ entity: v, start: defaultSpec(v, 'start'), end: defaultSpec(v, 'end') });
+          this.setCustom(b, rows);
+          this.renderPanel();
+          $('padd').focus();
+        };
+        add.oninput = tryAdd;
+        add.onchange = tryAdd;
+      }
+      $('pdel').onclick = () => {
+        const bars = this.colBars(s.ci);
+        bars.splice(bars.indexOf(b), 1);
+        this.commitCol(s.ci);
+        this.sel = null;
+        this.renderGrid();
+        this.renderPanel();
+      };
+      if ($('pcopy')) $('pcopy').onclick = () => {
+        const src = clone(this.colBars(s.ci));
+        for (let d = 0; d < 7; d++) this.plan.days[d] = clone(src);
+        this.sel = null;
+        this.renderGrid();
+        this.renderPanel();
+      };
+    }
+
+    /** custom action lists of a bar -> editable rows {entity, start, end} */
+    customRows(b) {
+      const rows = [];
+      const put = (list, which) => (list || []).forEach((a) => {
+        const r = decode(a);
+        let row = r.eid ? rows.find((x) => x.entity === r.eid && !x[which]) : null;
+        if (!row) { row = { entity: r.eid, start: null, end: null }; rows.push(row); }
+        row[which] = r.spec;
+      });
+      put(b.custom.start, 'start');
+      put(b.custom.end, 'end');
+      return rows;
+    }
+
+    setCustom(b, rows) {
+      const enc = (which) => rows.filter((d) => d[which]).map((d) => encode(d.entity, d[which])).filter(Boolean);
+      b.custom = { start: enc('start'), end: b.pt ? [] : enc('end') };
+      this.commitCol(this.sel.ci);
+    }
+
+    specLabel(eid, spec) {
+      if (spec.type === 'raw') return spec.action.service || '?';
+      return this.t(spec.type);
+    }
+
+    actCell(dev, idx, which) {
+      const spec = dev[which];
+      const list = actionsFor(dev.entity);
+      const opts = [`<option value="">${esc(this.t('none'))}</option>`];
+      if (spec && spec.type === 'raw') opts.push(`<option value="raw" selected>${esc(this.specLabel(dev.entity, spec))}</option>`);
+      if (dev.entity) for (const a of list) opts.push(`<option value="${a.type}"${spec && spec.type === a.type ? ' selected' : ''}>${esc(this.t(a.type))}</option>`);
+      const def = spec && list.find((a) => a.type === spec.type);
+      let val = '';
+      if (def && def.field) {
+        val = def.text
+          ? `<input data-v="${idx}:${which}" value="${esc(spec.value)}">`
+          : `<input type="number" data-v="${idx}:${which}" value="${esc(spec.value)}" ${def.min != null ? `min="${def.min}"` : ''} ${def.max != null ? `max="${def.max}"` : ''} step="${def.step || 'any'}" title="${esc(def.unit || '')}">`;
+      }
+      return `<div class="act" data-l="${esc(this.t(which === 'start' ? 'at_start' : 'at_end'))}"><select data-s="${idx}:${which}">${opts.join('')}</select>${val}</div>`;
+    }
+
+    renderDevices() {
+      const el = this.root.getElementById('devices');
+      const t = (k) => esc(this.t(k));
+      const devs = this.plan.devices;
+      const rows = devs.map((d, i) => `
+        <div class="dn"><div>${esc(d.entity ? this.ename(d.entity) : this.specLabel('', d.start || d.end || { type: 'raw', action: {} }))}</div><small>${esc(d.entity)}</small></div>
+        ${this.actCell(d, i, 'start')}
+        ${this.actCell(d, i, 'end')}
+        <button class="rm" data-rm="${i}" title="×">×</button>`).join('');
+      const states = (this.hass && this.hass.states) || {};
+      const used = new Set(devs.map((d) => d.entity));
+      const opts = Object.keys(states)
+        .filter((eid) => !used.has(eid) && (SUPPORTED.has(domainOf(eid))))
+        .sort((a, b) => this.ename(a).localeCompare(this.ename(b)))
+        .map((eid) => `<option value="${esc(eid)}">${esc(this.ename(eid))}</option>`).join('');
+      el.innerHTML = `
+        <div class="devs">
+          ${devs.length ? `<div class="hd">${t('device')}</div><div class="hd">${t('at_start')}</div><div class="hd">${t('at_end')}</div><div class="hd"></div>` : ''}
+          ${rows}
+        </div>
+        <input class="add" id="add" list="sbc-ents" placeholder="${t('add_device')}" autocomplete="off">
+        <datalist id="sbc-ents">${opts}</datalist>`;
+      el.querySelectorAll('select[data-s]').forEach((s) => {
+        s.onchange = () => {
+          const [i, which] = s.dataset.s.split(':');
+          const dev = devs[Number(i)];
+          if (!s.value) dev[which] = null;
+          else if (s.value !== 'raw') {
+            const def = actionsFor(dev.entity).find((a) => a.type === s.value);
+            dev[which] = def.field ? { type: def.type, value: def.def } : { type: def.type };
+          }
+          this.renderDevices();
+        };
+      });
+      el.querySelectorAll('input[data-v]').forEach((inp) => {
+        inp.onchange = () => {
+          const [i, which] = inp.dataset.v.split(':');
+          devs[Number(i)][which].value = inp.value;
+        };
+      });
+      el.querySelectorAll('[data-rm]').forEach((b) => {
+        b.onclick = () => { devs.splice(Number(b.dataset.rm), 1); this.renderDevices(); };
+      });
+      const add = this.root.getElementById('add');
+      const tryAdd = () => {
+        const v = add.value.trim();
+        if (!states[v] || used.has(v)) return;
+        devs.push({ entity: v, start: defaultSpec(v, 'start'), end: defaultSpec(v, 'end') });
+        this.renderDevices();
+        this.root.getElementById('add').focus();
+      };
+      add.oninput = tryAdd;
+      add.onchange = tryAdd;
+    }
+
+    showErr(k) { this.root.getElementById('err').textContent = k ? this.t(k) : ''; }
+
+    async save() {
+      const btn = this.root.getElementById('save');
+      if (!this.plan.days.some((b) => b.length)) {
+        if (this.isNew) { this.showErr('err_no_bars'); return; }
+        if (window.confirm(this.t('confirm_empty'))) await this.del(true);
+        return;
+      }
+      const err = validatePlan(this.plan);
+      if (err) { this.showErr(err); return; }
+      btn.disabled = true;
+      btn.textContent = this.t('saving');
+      try {
+        await this.card.savePlan(this.plan);
+        this.close();
+      } catch (e) {
+        btn.disabled = false;
+        btn.textContent = this.t('save');
+        this.root.getElementById('err').textContent = (e && (e.message || e.code)) || String(e);
+      }
+    }
+
+    async del(skipConfirm) {
+      const name = this.plan.name || this.t('plan');
+      if (!skipConfirm && !window.confirm(this.t('confirm_delete', { name }))) return;
+      try {
+        await this.card.deletePlan(this.plan);
+        this.close();
+      } catch (e) {
+        this.root.getElementById('err').textContent = (e && (e.message || e.code)) || String(e);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ card
+  const BaseEl = typeof HTMLElement !== 'undefined' ? HTMLElement : class {};
+
+  class ScheduleBarsCard extends BaseEl {
+    static getStubConfig() { return { title: 'Zeitpläne' }; }
+
+    setConfig(config) {
+      this._config = Object.assign({ snap: 15, show_add: true }, config || {});
+      if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+      if (this._hass) this._render();
+    }
+
+    t(k, vars) {
+      const lang = String((this._config && this._config.language) || (this._hass && ((this._hass.locale && this._hass.locale.language) || this._hass.language)) || 'en').slice(0, 2);
+      const dict = I18N[lang] || I18N.en;
+      let s = dict[k] != null ? dict[k] : I18N.en[k] != null ? I18N.en[k] : k;
+      if (vars && typeof s === 'string') for (const [n, v] of Object.entries(vars)) s = s.replace(`{${n}}`, v);
+      return s;
+    }
+
+    set hass(h) {
+      const first = !this._hass;
+      this._hass = h;
+      if (first) { this._load(); this._subscribe(); return; }
+      const sig = this._sig();
+      if (sig !== this._lastSig) this._render();
+    }
+
+    connectedCallback() { if (this._hass && !this._unsub) this._subscribe(); }
+    disconnectedCallback() {
+      if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = null; }
+    }
+
+    getCardSize() { return 2 + (this._plans ? this._plans.length * 2 : 1); }
+
+    _sig() {
+      if (!this._plans || !this._hass) return '';
+      return this._plans.map((p) => p.schedules.map((s) => (this._hass.states[s.entity_id] || {}).state).join(',')).join('|') + '#' + Math.floor(Date.now() / 60000);
+    }
+
+    _subscribe() {
+      if (!this._hass || !this._hass.connection) return;
+      this._unsub = this._hass.connection.subscribeMessage(() => {
+        clearTimeout(this._reloadT);
+        this._reloadT = setTimeout(() => this._load(), 400);
+      }, { type: 'scheduler_updated' }).catch(() => null);
+    }
+
+    async _load() {
+      try {
+        const items = await this._hass.callWS({ type: 'scheduler' });
+        this._error = null;
+        this._plans = buildPlans(items);
+      } catch (e) {
+        this._error = e && e.code === 'unknown_command' ? this.t('no_component') : ((e && e.message) || String(e));
+      }
+      this._render();
+    }
+
+    _filtered() {
+      const f = this._config.entities;
+      let plans = this._plans || [];
+      if (Array.isArray(f) && f.length) {
+        plans = plans.filter((p) => p.devices.some((d) => f.includes(d.entity)) ||
+          p.days.flat().some((b) => b.custom && [...(b.custom.start || []), ...(b.custom.end || [])].some((a) => f.includes(a.entity_id))));
+      }
+      return plans.slice().sort((a, b) => this._planName(a).localeCompare(this._planName(b)));
+    }
+
+    _ename(eid) { const s = this._hass.states[eid]; return (s && s.attributes.friendly_name) || eid; }
+    _planName(p) {
+      if (p.name) return p.name;
+      const names = p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity));
+      return names.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ' …' : '') : this.t('plan');
+    }
+    _enabled(p) {
+      return p.schedules.some((s) => {
+        const st = this._hass.states[s.entity_id];
+        return st ? st.state === 'on' : s.enabled;
+      });
+    }
+
+    _next(p) {
+      let best = null;
+      for (const s of p.schedules) {
+        const st = this._hass.states[s.entity_id];
+        if (st && st.state !== 'on') continue;
+        const it = s.item;
+        if (!it || !it.next_entries || !it.next_entries.length || !it.timestamps) continue;
+        const idx = it.next_entries[0];
+        const ts = new Date(it.timestamps[idx]);
+        if (Number.isNaN(ts.getTime())) continue;
+        const slots = it.timeslots || [];
+        const legacy = slots.every((x) => x.stop);
+        const slot = slots[idx] || {};
+        const isStart = !!slot.stop && !(legacy && isOffLike(slot.actions || []));
+        if (!best || ts < best.ts) best = { ts, isStart };
+      }
+      if (!best) return this.t('no_next');
+      const now = new Date();
+      const d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const diff = Math.round((new Date(best.ts.getFullYear(), best.ts.getMonth(), best.ts.getDate()) - d0) / 86400000);
+      const day = diff === 0 ? this.t('today') : diff === 1 ? this.t('tomorrow') : this.t('days')[(best.ts.getDay() + 6) % 7];
+      const hm = `${String(best.ts.getHours()).padStart(2, '0')}:${String(best.ts.getMinutes()).padStart(2, '0')}`;
+      return `${this.t(best.isStart ? 'start' : 'end')} ${day} ${hm}`;
+    }
+
+    _render() {
+      if (!this.shadowRoot || !this._hass) return;
+      this._lastSig = this._sig();
+      const t = (k) => esc(this.t(k));
+      const title = this._config.title;
+      const now = new Date();
+      const today = (now.getDay() + 6) % 7;
+      const nowPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
+      const T = this.t('days');
+      const lw = this.t('workdays').length > 5 ? '58px' : '48px';
+      let body;
+      if (this._error) body = `<div class="msg">${esc(this._error)}</div>`;
+      else if (!this._plans) body = `<div class="msg">${t('loading')}</div>`;
+      else {
+        const plans = this._filtered();
+        body = plans.length ? plans.map((p) => {
+          const mode = detectMode(p.days);
+          const en = this._enabled(p);
+          const rows = GROUPS[mode].map((g) => {
+            const label = g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]];
+            const bars = p.days[g[0]].map((b) => `<div class="b${b.custom ? ' c' : ''}${b.pt ? ' p' : ''}" style="left:${(b.s / 1440) * 100}%;width:${((b.e - b.s) / 1440) * 100}%"></div>`).join('');
+            const nowL = g.includes(today) ? `<div class="now" style="left:${nowPct}%"></div>` : '';
+            return `<div class="tr"><span class="tl">${esc(label)}</span><div class="tk">${bars}${nowL}</div></div>`;
+          }).join('');
+          const devs = p.devices.filter((d) => d.entity).length;
+          const status = p.readonly
+            ? `<span class="ro">⚠ ${esc(this.t(p.readonly))}</span>`
+            : en ? `${esc(this._next(p))}` : t('paused');
+          return `<div class="plan${en ? '' : ' off'}" data-k="${esc(p.key)}">
+              <div class="ph">
+                <div class="pt"><div class="pn">${esc(this._planName(p))}</div><div class="ps">${p.name && devs ? esc(p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity)).join(', ')) + ' · ' : ''}${status}</div></div>
+                <label class="tg" title="${en ? 'on' : 'off'}"><input type="checkbox" data-tg="${esc(p.key)}" ${en ? 'checked' : ''}><span></span></label>
+              </div>
+              ${rows}
+            </div>`;
+        }).join('') : `<div class="msg">${t('no_plans')}</div>`;
+      }
+      const ticks = [0, 6, 12, 18, 24].map((h) => `<span style="left:${(h / 24) * 100}%">${h}</span>`).join('');
+      this.shadowRoot.innerHTML = `
+        <style>${CARD_CSS}</style>
+        <ha-card style="--lw:${lw}">
+          ${title || this._config.show_add ? `<div class="hdr"><h1>${esc(title || '')}</h1>${this._config.show_add && !this._error ? `<button class="btn" id="new">+ ${t('new_plan')}</button>` : ''}</div>` : ''}
+          ${this._plans && this._plans.length ? `<div class="axis"><span></span><div class="ticks">${ticks}</div></div>` : ''}
+          ${body}
+        </ha-card>`;
+      const root = this.shadowRoot;
+      const nb = root.getElementById('new');
+      if (nb) nb.onclick = () => this.openEditor(null);
+      root.querySelectorAll('input[data-tg]').forEach((cb) => {
+        cb.onclick = (e) => e.stopPropagation();
+        cb.onchange = () => this._toggle(cb.dataset.tg, cb.checked);
+      });
+      root.querySelectorAll('.plan').forEach((el) => {
+        el.onclick = (e) => {
+          if (e.target.closest('.tg')) return;
+          const p = (this._plans || []).find((x) => x.key === el.dataset.k);
+          if (p) this.openEditor(p);
+        };
+      });
+    }
+
+    async _toggle(key, on) {
+      const p = (this._plans || []).find((x) => x.key === key);
+      if (!p) return;
+      await this._hass.callService('switch', on ? 'turn_on' : 'turn_off', { entity_id: p.schedules.map((s) => s.entity_id) });
+    }
+
+    openEditor(plan) {
+      if (this._editor) return;
+      if (plan && plan.readonly) {
+        window.alert(this.t('readonly', { reason: this.t(plan.readonly) }));
+        return;
+      }
+      const isNew = !plan;
+      const p = plan || { key: null, tag: null, name: '', schedules: [], days: DAYS.map(() => []), devices: [], readonly: null };
+      this._editor = new SbcEditor(this, p, isNew);
+    }
+
+    async savePlan(plan) {
+      const groups = planToSchedules(plan);
+      const tag = plan.tag || `${TAG_PREFIX}${Math.random().toString(36).slice(2, 8)}`;
+      const name = (plan.name || '').trim() || null;
+      const existing = plan.schedules;
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const old = existing[i];
+        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX)), tag])];
+        const data = { name, tags, repeat_type: 'repeat', weekdays: g.weekdays, timeslots: g.timeslots };
+        if (old) await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: old.entity_id }, data));
+        else await this._hass.callService('scheduler', 'add', data);
+      }
+      for (const old of existing.slice(groups.length)) {
+        await this._hass.callService('scheduler', 'remove', { entity_id: old.entity_id });
+      }
+      await this._load();
+    }
+
+    async deletePlan(plan) {
+      for (const s of plan.schedules) await this._hass.callService('scheduler', 'remove', { entity_id: s.entity_id });
+      await this._load();
+    }
+  }
+
+  // ------------------------------------------------------------------ registration
+  if (typeof window !== 'undefined') {
+    window.__SBC_TEST__ = { buildPlans, planToSchedules, detectMode, encode, decode, validatePlan, t2m, m2t, DAYS };
+  }
+  if (typeof customElements !== 'undefined' && !customElements.get('schedule-bars-card')) {
+    customElements.define('schedule-bars-card', ScheduleBarsCard);
+    window.customCards = window.customCards || [];
+    window.customCards.push({
+      type: 'schedule-bars-card',
+      name: 'Schedule Bars Card',
+      description: 'Week schedule with draggable bars for the Scheduler Component',
+      preview: false,
+      documentationURL: 'https://github.com/SkaFUU/schedule-bars-card',
+    });
+    // eslint-disable-next-line no-console
+    console.info(`%c SCHEDULE-BARS-CARD %c ${VERSION} `, 'color:#fff;background:#03a9f4;font-weight:600', 'color:#03a9f4;background:#fff');
+  }
+})();

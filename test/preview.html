@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schedule Bars Card – Preview</title>
+<style>
+  :root { --primary-color:#03a9f4; --primary-text-color:#212121; --secondary-text-color:#727272; --card-background-color:#fff;
+    --divider-color:#e0e0e0; --error-color:#db4437; --text-primary-color:#fff; --disabled-color:#bdbdbd; }
+  body.dark { --primary-text-color:#e1e1e1; --secondary-text-color:#9b9b9b; --card-background-color:#1c1c1c; --divider-color:#333; background:#111 !important; }
+  body { font-family: Roboto, system-ui, sans-serif; background:#f0f0f0; margin:0; padding:16px; }
+  ha-card { display:block; background: var(--card-background-color); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.15); color: var(--primary-text-color); }
+  #wrap { max-width: 460px; margin: 0 auto; }
+  #log { font: 12px monospace; white-space: pre-wrap; margin-top: 16px; color:#555; }
+</style>
+</head>
+<body>
+<div id="wrap"></div>
+<div id="log"></div>
+<script>
+// Fake hass: scheduler store in memory, service calls are logged, nothing leaves the page.
+const DEMO_STATES = {
+  'switch.coffee_machine': { state: 'off', attributes: { friendly_name: 'Coffee machine' } },
+  'switch.garden_pump': { state: 'off', attributes: { friendly_name: 'Garden pump' } },
+  'light.living_room': { state: 'on', attributes: { friendly_name: 'Living room light' } },
+  'cover.kitchen_blind': { state: 'open', attributes: { friendly_name: 'Kitchen blind' } },
+  'climate.bathroom': { state: 'heat', attributes: { friendly_name: 'Bathroom heating' } },
+};
+const on = (e) => ({ service: e.split('.')[0] + '.turn_on', entity_id: e, service_data: {} });
+const off = (e) => ({ service: e.split('.')[0] + '.turn_off', entity_id: e, service_data: {} });
+const DEMO_ITEMS = [
+  { schedule_id: 'aa11', name: 'Coffee', weekdays: ['mon','tue','wed','thu','fri'], tags: ['sbc-demo1'], enabled: true, timeslots: [
+    { start: '06:00:00', stop: '07:30:00', actions: [on('switch.coffee_machine')] }, { start: '07:30:00', actions: [off('switch.coffee_machine')] } ] },
+  { schedule_id: 'aa12', name: 'Coffee', weekdays: ['sat','sun'], tags: ['sbc-demo1'], enabled: true, timeslots: [
+    { start: '08:00:00', stop: '10:00:00', actions: [on('switch.coffee_machine')] }, { start: '10:00:00', actions: [off('switch.coffee_machine')] } ] },
+  { schedule_id: 'bb22', name: 'Garden', weekdays: ['daily'], tags: ['sbc-demo2'], enabled: true, timeslots: [
+    { start: '05:30:00', stop: '06:15:00', actions: [on('switch.garden_pump')] }, { start: '06:15:00', actions: [off('switch.garden_pump')] },
+    { start: '20:00:00', stop: '20:45:00', actions: [on('switch.garden_pump')] }, { start: '20:45:00', actions: [off('switch.garden_pump')] } ] },
+  { schedule_id: 'cc33', name: 'Evening light', weekdays: ['daily'], tags: ['sbc-demo3'], enabled: false, timeslots: [
+    { start: '17:00:00', stop: '23:00:00', actions: [{ service: 'light.turn_on', entity_id: 'light.living_room', service_data: { brightness_pct: 70 } }, { service: 'cover.set_cover_position', entity_id: 'cover.kitchen_blind', service_data: { position: 60 } }] },
+    { start: '23:00:00', actions: [off('light.living_room')] } ] },
+  { schedule_id: 'dd44', name: 'Kitchen blind', weekdays: ['daily'], tags: ['sbc-demo4'], enabled: true, timeslots: [
+    { start: '07:00:00', stop: '07:01:00', actions: [{ service: 'cover.open_cover', entity_id: 'cover.kitchen_blind', service_data: {} }] },
+    { start: '12:30:00', stop: '12:31:00', actions: [{ service: 'cover.set_cover_position', entity_id: 'cover.kitchen_blind', service_data: { position: 30 } }] },
+    { start: '20:00:00', stop: '20:01:00', actions: [{ service: 'cover.close_cover', entity_id: 'cover.kitchen_blind', service_data: {} }] } ] },
+];
+
+const log = (...a) => { document.getElementById('log').textContent += a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n'; };
+window.__calls = [];
+
+async function main() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('dark')) document.body.classList.add('dark');
+  let states = DEMO_STATES, items = DEMO_ITEMS;
+  if (q.get('data')) {
+    try {
+      states = Object.fromEntries((await (await fetch('/data/states.json')).json()).map((s) => [s.entity_id, s]));
+      items = await (await fetch('/data/items.json')).json();
+    } catch (e) { log('data load failed', String(e)); }
+  }
+  let nextId = 1;
+  const subs = [];
+  const fire = () => subs.forEach((cb) => cb({ event: 'scheduler_item_updated' }));
+  const syncStates = () => {
+    for (const it of items) {
+      if (!it.entity_id) { const b = 'switch.schedule_' + (it.name ? it.name.toLowerCase().replace(/[^a-z0-9]+/g, '_') : it.schedule_id); let e = b, n = 2; while (items.some((x) => x !== it && x.entity_id === e)) e = b + '_' + n++; it.entity_id = e; }
+      if (!states[it.entity_id]) states[it.entity_id] = { state: it.enabled === false ? 'off' : 'on', attributes: { friendly_name: 'Schedule ' + it.schedule_id } };
+    }
+  };
+  syncStates();
+  const hass = {
+    language: q.get('lang') || 'de', locale: { language: q.get('lang') || 'de' },
+    get states() { return states; },
+    connection: { subscribeMessage: async (cb) => { subs.push(cb); return () => {}; } },
+    callWS: async (msg) => { if (msg.type === 'scheduler') return JSON.parse(JSON.stringify(items)); throw { code: 'unknown_command' }; },
+    callService: async (domain, service, data) => {
+      window.__calls.push({ domain, service, data: JSON.parse(JSON.stringify(data)) });
+      log('callService', domain + '.' + service, data);
+      if (domain === 'scheduler') {
+        if (service === 'add') items.push(Object.assign({ schedule_id: 'n' + (nextId++), enabled: true, entity_id: null }, data));
+        if (service === 'edit') { const it = items.find((i) => i.entity_id === data.entity_id); const { entity_id, ...rest } = data; Object.assign(it, rest); }
+        if (service === 'remove') items = items.filter((i) => i.entity_id !== data.entity_id);
+        syncStates(); fire();
+      }
+      if (domain === 'switch') {
+        for (const e of [].concat(data.entity_id)) states = { ...states, [e]: { ...states[e], state: service === 'turn_on' ? 'on' : 'off' } };
+        card.hass = { ...hass, states };
+      }
+    },
+  };
+  const card = document.createElement('schedule-bars-card');
+  card.setConfig({ title: q.get('title') || 'Zeitpläne' });
+  document.getElementById('wrap').appendChild(card);
+  card.hass = hass;
+  window.__card = card;
+}
+</script>
+<script src="../schedule-bars-card.js"></script>
+<script>main();</script>
+</body>
+</html>

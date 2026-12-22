@@ -1,0 +1,79 @@
+# Schedule Bars Card
+
+A Home Assistant dashboard card for creating and editing time schedules by **dragging bars in a week grid** – like the editor of the built-in schedule helper, but it switches your devices directly. No helper + automation needed, and it works for **non-admin users**.
+
+It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/scheduler-component), which runs the schedules in the background.
+
+![Overview](docs/overview.png)
+
+## Features
+
+- **Drag to create**, drag a bar to move it, drag an edge to change start/end (15 min snap, configurable)
+- Tap a bar for exact times
+- Views: **daily** (one row for all days), **Mon–Fri / Sat–Sun**, or **each day** separately
+- **Several devices per plan**, each with its own action at start and at end:
+  lights on / off / brightness, switches, covers open / close / **position**, climate temperature, valves, scenes, scripts, locks, buttons, input/number values, selects …
+- **Point in time** instead of a range: e.g. “07:00 blind open, 12:30 blind to 30 %, 20:00 blind close”
+- **Own actions per bar**, overriding the plan's device table
+- Enable / pause a plan with one toggle, shows the next change
+- Manual switching keeps working – the schedule only acts at the times you set
+- Works for non-admin users (the Scheduler Component services have no admin check)
+- Light and dark theme, mobile layout, German and English
+- Reads plans made with the Scheduler Card (simple on/off plans); plans with conditions or sun-based times are shown read-only
+
+| Editor | Points in time | Own actions per bar | Mobile |
+|---|---|---|---|
+| ![Editor](docs/editor.png) | ![Points](docs/points.png) | ![Bar actions](docs/bar-actions.png) | ![Mobile](docs/mobile-dark.png) |
+
+## Installation
+
+1. Install the **Scheduler Component** (HACS → search “Scheduler”) and restart Home Assistant.
+2. Install this card via HACS:
+   HACS → ⋮ → **Custom repositories** → `https://github.com/SkaFUU/schedule-bars-card`, type **Dashboard** → install.
+   <details><summary>Manual installation</summary>
+
+   Copy `schedule-bars-card.js` to `/config/www/` and add `/local/schedule-bars-card.js` as a dashboard resource (type *JavaScript module*).
+   </details>
+3. Add the card to a dashboard:
+
+```yaml
+type: custom:schedule-bars-card
+title: Schedules
+```
+
+## Options
+
+| Option | Default | Description |
+|---|---|---|
+| `title` | – | Card title |
+| `entities` | all | Only show plans that switch one of these entities |
+| `snap` | `15` | Snap of the bars in minutes |
+| `show_add` | `true` | Show the “New plan” button |
+| `language` | HA language | `de` or `en` |
+
+Bar colour can be themed with `--sbc-bar-color`.
+
+## How plans are stored
+
+Each plan is stored as one or more Scheduler Component schedules sharing a tag `sbc-…` (one schedule per group of days with the same bars). A bar becomes a time slot that runs the start actions; the end actions run in a separate slot at the end time. A point in time is stored as a 1‑minute slot.
+
+Note: as in the Scheduler Component, actions run at the start (and end) times only. After a Home Assistant restart, or when a plan is enabled while a bar is active, the start actions of the active bar are run again.
+
+## Deutsch
+
+Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
+
+## Development
+
+No build step – `schedule-bars-card.js` is the whole card.
+
+```
+node test/model.test.js          # model tests
+node test/ui-check.mjs           # headless browser test (Chrome/Edge) against test/preview.html
+```
+
+`test/preview.html` runs the card with a fake Home Assistant and demo data.
+
+## License
+
+MIT © Michael Thallmayer (MT-Automation)
