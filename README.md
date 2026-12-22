@@ -43,10 +43,13 @@ title: Schedules
 
 ## Options
 
+All options can be set in the visual card editor.
+
 | Option | Default | Description |
 |---|---|---|
 | `title` | – | Card title |
 | `entities` | all | Only show plans that switch one of these entities, and only offer these entities when adding devices. Wildcards allowed, e.g. `cover.*` |
+| `domains` | all | Same as `entities`, by domain, e.g. `cover` = all blinds |
 | `tags` | – | Only show plans with one of these tags; new plans from this card get the tags |
 | `snap` | `15` | Snap of the bars in minutes |
 | `show_add` | `true` | Show the “New plan” button |

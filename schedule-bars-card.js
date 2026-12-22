@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.2.1';
+  const VERSION = '0.3.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
 
@@ -41,6 +41,8 @@
       no_component: 'Scheduler Component nicht gefunden. Bitte zuerst installieren (HACS → „Scheduler“).',
       paused: 'pausiert', today: 'heute', tomorrow: 'morgen', plan: 'Plan', next: 'nächster Wechsel',
       no_next: 'kein Termin',
+      cfg_title: 'Titel', cfg_entities: 'Nur diese Entitäten (leer = alle)', cfg_domains: 'Nur diese Bereiche, z. B. alle Rollläden',
+      cfg_tags: 'Tags (trennt Pläne mehrerer Karten)', cfg_snap: 'Raster beim Ziehen (Minuten)', cfg_show_add: 'Knopf „Neuer Plan“ anzeigen',
     },
     en: {
       days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -70,6 +72,8 @@
       no_component: 'Scheduler Component not found. Please install it first (HACS → “Scheduler”).',
       paused: 'paused', today: 'today', tomorrow: 'tomorrow', plan: 'Plan', next: 'next change',
       no_next: 'nothing scheduled',
+      cfg_title: 'Title', cfg_entities: 'Only these entities (empty = all)', cfg_domains: 'Only these domains, e.g. all covers',
+      cfg_tags: 'Tags (keeps plans of several cards apart)', cfg_snap: 'Snap when dragging (minutes)', cfg_show_add: 'Show “New plan” button',
     },
   };
 
@@ -93,6 +97,7 @@
   const matchEnt = (patterns, eid) => patterns.some((p) => (String(p).includes('*')
     ? new RegExp('^' + String(p).split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(eid)
     : p === eid));
+  const filterPatterns = (cfg) => [...asList(cfg.entities), ...asList(cfg.domains).map((d) => `${d}.*`)];
   const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]).map(String).filter(Boolean);
 
   // ------------------------------------------------------------------ actions
@@ -902,7 +907,7 @@
     }
 
     allowed(eid) {
-      const f = asList(this.card._config.entities);
+      const f = filterPatterns(this.card._config);
       return f.length ? matchEnt(f, eid) : SUPPORTED.has(domainOf(eid));
     }
 
@@ -946,6 +951,7 @@
 
   class ScheduleBarsCard extends BaseEl {
     static getStubConfig() { return { title: 'Zeitpläne' }; }
+    static getConfigElement() { return document.createElement('schedule-bars-card-editor'); }
 
     setConfig(config) {
       this._config = Object.assign({ snap: 15, show_add: true }, config || {});
@@ -1001,7 +1007,7 @@
     }
 
     _filtered() {
-      const f = asList(this._config.entities);
+      const f = filterPatterns(this._config);
       const tags = asList(this._config.tags);
       let plans = this._plans || [];
       if (tags.length) plans = plans.filter((p) => p.schedules.some((s) => (s.tags || []).some((x) => tags.includes(x))));
@@ -1153,12 +1159,76 @@
     }
   }
 
+  // ------------------------------------------------------------------ visual card editor
+  const DOMAIN_LABELS = {
+    light: 'Light', switch: 'Switch', cover: 'Cover', climate: 'Climate', fan: 'Fan', valve: 'Valve', input_boolean: 'Input boolean',
+    scene: 'Scene', script: 'Script', automation: 'Automation', lock: 'Lock', media_player: 'Media player', humidifier: 'Humidifier',
+    water_heater: 'Water heater', siren: 'Siren', remote: 'Remote', button: 'Button', input_button: 'Input button',
+    number: 'Number', input_number: 'Input number', select: 'Select', input_select: 'Input select',
+  };
+
+  class SbcConfigEditor extends BaseEl {
+    setConfig(config) { this._config = Object.assign({}, config || {}); this._render(); }
+    set hass(h) { this._hass = h; this._render(); }
+    t(k) { return ScheduleBarsCard.prototype.t.call({ _config: this._config, _hass: this._hass }, k); }
+
+    _schema() {
+      const domains = Object.keys(DOMAIN_ACTIONS).filter((d) => DOMAIN_LABELS[d]);
+      const names = (this._hass && this._hass.localize) ? this._hass.localize : null;
+      return [
+        { name: 'title', selector: { text: {} } },
+        { name: 'entities', selector: { entity: { multiple: true } } },
+        { name: 'domains', selector: { select: { multiple: true, mode: 'dropdown', options: domains.map((d) => ({ value: d, label: (names && names(`component.${d}.title`)) || DOMAIN_LABELS[d] })) } } },
+        { name: 'tags', selector: { text: { multiple: true } } },
+        { type: 'grid', name: '', schema: [
+          { name: 'snap', selector: { select: { mode: 'dropdown', options: [5, 10, 15, 30, 60].map((v) => ({ value: String(v), label: `${v}` })) } } },
+          { name: 'show_add', selector: { boolean: {} } },
+        ] },
+      ];
+    }
+
+    _render() {
+      if (!this._hass || !this._config) return;
+      if (!this._form) {
+        this._form = document.createElement('ha-form');
+        this._form.computeLabel = (s) => this.t(`cfg_${s.name}`);
+        this._form.addEventListener('value-changed', (e) => {
+          e.stopPropagation();
+          const v = Object.assign({}, e.detail.value);
+          for (const k of ['entities', 'domains', 'tags']) {
+            v[k] = asList(v[k]).filter((x) => x.trim());
+            if (!v[k].length) delete v[k];
+          }
+          if (!v.title) delete v.title;
+          if (v.snap != null) v.snap = Number(v.snap);
+          if (v.snap === 15) delete v.snap;
+          if (v.show_add !== false) delete v.show_add;
+          const order = ['type', 'title', 'entities', 'domains', 'tags', 'snap', 'show_add'];
+          const o = {};
+          for (const k of order) if (k in v) o[k] = v[k];
+          for (const k of Object.keys(v)) if (!(k in o)) o[k] = v[k];
+          this._config = o;
+          this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: o }, bubbles: true, composed: true }));
+        });
+        this.appendChild(this._form);
+      }
+      const c = this._config;
+      this._form.hass = this._hass;
+      this._form.schema = this._schema();
+      this._form.data = Object.assign({}, c, {
+        entities: asList(c.entities), domains: asList(c.domains), tags: asList(c.tags),
+        snap: String(c.snap || 15), show_add: c.show_add !== false,
+      });
+    }
+  }
+
   // ------------------------------------------------------------------ registration
   if (typeof window !== 'undefined') {
     window.__SBC_TEST__ = { matchEnt, buildPlans, planToSchedules, detectMode, encode, decode, validatePlan, t2m, m2t, DAYS };
   }
   if (typeof customElements !== 'undefined' && !customElements.get('schedule-bars-card')) {
     customElements.define('schedule-bars-card', ScheduleBarsCard);
+    customElements.define('schedule-bars-card-editor', SbcConfigEditor);
     window.customCards = window.customCards || [];
     window.customCards.push({
       type: 'schedule-bars-card',

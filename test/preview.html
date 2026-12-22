@@ -92,6 +92,7 @@ async function main() {
   const cfg = { title: q.get('title') || 'Zeitpläne' };
   if (q.get('entities')) cfg.entities = q.get('entities').split(',');
   if (q.get('tags')) cfg.tags = q.get('tags').split(',');
+  if (q.get('domains')) cfg.domains = q.get('domains').split(',');
   card.setConfig(cfg);
   document.getElementById('wrap').appendChild(card);
   card.hass = hass;

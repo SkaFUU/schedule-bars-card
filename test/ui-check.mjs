@@ -261,7 +261,31 @@ try {
   check('new plan gets card tag', ta && ta.data.tags.includes('Garten'), ta && ta.data.tags);
   check('tags=Garten: new plan shown', (await evalJs(`${CARD}.querySelectorAll('.plan').length`)) === 1);
 
-  // English  await viewport(520, 900);
+  // domains filter
+  await open('lang=de&domains=cover');
+  const fd = await evalJs(`[...${CARD}.querySelectorAll('.plan .pn')].map(x => x.textContent)`);
+  check('domains=cover shows only blind plans', JSON.stringify(fd) === '["Evening light","Kitchen blind"]', fd);
+
+  // visual config editor (ha-form stubbed)
+  const ce = await evalJs(`(() => {
+    if (!customElements.get('ha-form')) customElements.define('ha-form', class extends HTMLElement {});
+    const el = customElements.get('schedule-bars-card').getConfigElement();
+    document.body.appendChild(el);
+    el.setConfig({ type: 'custom:schedule-bars-card', snap: 15 });
+    el.hass = window.__card._hass;
+    const f = el.querySelector('ha-form');
+    let out = null;
+    el.addEventListener('config-changed', (e) => { out = e.detail.config; });
+    f.dispatchEvent(new CustomEvent('value-changed', { detail: { value: Object.assign({}, f.data, { title: 'Rollos', entities: ['switch.garden_pump'], domains: ['cover'], tags: [], snap: '30', show_add: true }) } }));
+    el.remove();
+    return { names: f.schema.map(s => s.name), label: f.computeLabel({ name: 'entities' }), out };
+  })()`);
+  check('config editor schema', JSON.stringify(ce.names) === '["title","entities","domains","tags",""]', ce.names);
+  check('config editor labels', /^Nur diese/.test(ce.label), ce.label);
+  check('config editor emits clean config', JSON.stringify(ce.out) === JSON.stringify({ type: 'custom:schedule-bars-card', title: 'Rollos', entities: ['switch.garden_pump'], domains: ['cover'], snap: 30 }), ce.out);
+
+  // English
+  await viewport(520, 900);
   await open('lang=en');
   check('english labels', (await evalJs(`${CARD}.textContent`)).includes('New plan'));
 
