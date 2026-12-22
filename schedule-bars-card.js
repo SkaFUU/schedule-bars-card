@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.3.1';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
 
@@ -42,7 +42,7 @@
       paused: 'pausiert', today: 'heute', tomorrow: 'morgen', plan: 'Plan', next: 'nächster Wechsel',
       no_next: 'kein Termin',
       cfg_title: 'Titel', cfg_entities: 'Nur diese Entitäten (leer = alle)', cfg_domains: 'Nur diese Bereiche, z. B. alle Rollläden',
-      cfg_tags: 'Tags (trennt Pläne mehrerer Karten)', cfg_snap: 'Raster beim Ziehen (Minuten)', cfg_show_add: 'Knopf „Neuer Plan“ anzeigen',
+      cfg_tags: 'Tags: nur Pläne mit diesem Tag zeigen, neue Pläne bekommen ihn', cfg_snap: 'Raster beim Ziehen (Minuten)', cfg_show_add: 'Knopf „Neuer Plan“ anzeigen',
     },
     en: {
       days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -73,7 +73,7 @@
       paused: 'paused', today: 'today', tomorrow: 'tomorrow', plan: 'Plan', next: 'next change',
       no_next: 'nothing scheduled',
       cfg_title: 'Title', cfg_entities: 'Only these entities (empty = all)', cfg_domains: 'Only these domains, e.g. all covers',
-      cfg_tags: 'Tags (keeps plans of several cards apart)', cfg_snap: 'Snap when dragging (minutes)', cfg_show_add: 'Show “New plan” button',
+      cfg_tags: 'Tags: only show plans with this tag, new plans get it', cfg_snap: 'Snap when dragging (minutes)', cfg_show_add: 'Show “New plan” button',
     },
   };
 
@@ -1168,7 +1168,13 @@
   };
 
   class SbcConfigEditor extends BaseEl {
-    setConfig(config) { this._config = Object.assign({}, config || {}); this._render(); }
+    setConfig(config) {
+      // our own (cleaned) config coming back: keep the form's raw values (e.g. a new empty tag field)
+      if (this._sent && JSON.stringify(config) === this._sent) return;
+      this._raw = null;
+      this._config = Object.assign({}, config || {});
+      this._render();
+    }
     set hass(h) { this._hass = h; this._render(); }
     t(k) { return ScheduleBarsCard.prototype.t.call({ _config: this._config, _hass: this._hass }, k); }
 
@@ -1194,6 +1200,8 @@
         this._form.computeLabel = (s) => this.t(`cfg_${s.name}`);
         this._form.addEventListener('value-changed', (e) => {
           e.stopPropagation();
+          this._raw = Object.assign({}, e.detail.value);
+          this._form.data = this._raw;
           const v = Object.assign({}, e.detail.value);
           for (const k of ['entities', 'domains', 'tags']) {
             v[k] = asList(v[k]).filter((x) => x.trim());
@@ -1208,6 +1216,7 @@
           for (const k of order) if (k in v) o[k] = v[k];
           for (const k of Object.keys(v)) if (!(k in o)) o[k] = v[k];
           this._config = o;
+          this._sent = JSON.stringify(o);
           this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: o }, bubbles: true, composed: true }));
         });
         this.appendChild(this._form);
@@ -1215,6 +1224,7 @@
       const c = this._config;
       this._form.hass = this._hass;
       this._form.schema = this._schema();
+      if (this._raw) return;
       this._form.data = Object.assign({}, c, {
         entities: asList(c.entities), domains: asList(c.domains), tags: asList(c.tags),
         snap: String(c.snap || 15), show_add: c.show_add !== false,

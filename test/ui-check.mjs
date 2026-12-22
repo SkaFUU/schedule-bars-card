@@ -277,12 +277,18 @@ try {
     let out = null;
     el.addEventListener('config-changed', (e) => { out = e.detail.config; });
     f.dispatchEvent(new CustomEvent('value-changed', { detail: { value: Object.assign({}, f.data, { title: 'Rollos', entities: ['switch.garden_pump'], domains: ['cover'], tags: [], snap: '30', show_add: true }) } }));
+    const first = out;
+    f.dispatchEvent(new CustomEvent('value-changed', { detail: { value: Object.assign({}, f.data, { tags: ['Garten', ''] }) } }));
+    el.setConfig(out); // HA echoes the cleaned config back
+    const keep = JSON.stringify(f.data.tags) + JSON.stringify(out.tags);
     el.remove();
-    return { names: f.schema.map(s => s.name), label: f.computeLabel({ name: 'entities' }), out };
+    return { names: f.schema.map(s => s.name), label: f.computeLabel({ name: 'entities' }), out: first, keep };
   })()`);
   check('config editor schema', JSON.stringify(ce.names) === '["title","entities","domains","tags",""]', ce.names);
   check('config editor labels', /^Nur diese/.test(ce.label), ce.label);
   check('config editor emits clean config', JSON.stringify(ce.out) === JSON.stringify({ type: 'custom:schedule-bars-card', title: 'Rollos', entities: ['switch.garden_pump'], domains: ['cover'], snap: 30 }), ce.out);
+
+  check('config editor keeps new empty tag field', ce.keep === '["Garten",""]["Garten"]', ce.keep);
 
   // English
   await viewport(520, 900);
