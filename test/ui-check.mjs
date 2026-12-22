@@ -240,8 +240,28 @@ try {
   const rmOk = await evalJs(`[...${ED}.querySelectorAll('.devs .rm')].every((b, i) => Math.abs(b.getBoundingClientRect().top - ${ED}.querySelectorAll('.devs .dn')[i].getBoundingClientRect().top) < 12)`);
   check('mobile: remove button next to device name', rmOk);
 
-  // English
+  // per-card filter: entities pattern + tags
   await viewport(520, 900);
+  await open('lang=de&entities=cover.*');
+  const fl = await evalJs(`[...${CARD}.querySelectorAll('.plan .pn')].map(x => x.textContent)`);
+  check('entities=cover.* shows only blind plans', JSON.stringify(fl) === '["Evening light","Kitchen blind"]', fl);
+  await evalJs(`${CARD}.getElementById('new').click()`);
+  await sleep(300);
+  const dl = await evalJs(`[...(${ED}).querySelectorAll('#sbc-ents option')].map(o => o.value)`);
+  check('device picker limited to cover.*', JSON.stringify(dl) === '["cover.kitchen_blind"]', dl);
+  await open('lang=de&tags=Garten');
+  check('tags=Garten: no plans yet', (await evalJs(`${CARD}.querySelectorAll('.plan').length`)) === 0);
+  await evalJs(`${CARD}.getElementById('new').click()`);
+  await sleep(300);
+  col = await rectOf(ED, '.col[data-col="0"]');
+  await click(col.x + col.w / 2, colY(col, 600));
+  await evalJs(`(() => { const r=${ED}; const i=r.getElementById('add'); i.value='switch.garden_pump'; i.dispatchEvent(new Event('input')); window.__calls.length=0; r.getElementById('save').click(); })()`);
+  await sleep(600);
+  const ta = (await evalJs('window.__calls')).find((c) => c.service === 'add');
+  check('new plan gets card tag', ta && ta.data.tags.includes('Garten'), ta && ta.data.tags);
+  check('tags=Garten: new plan shown', (await evalJs(`${CARD}.querySelectorAll('.plan').length`)) === 1);
+
+  // English  await viewport(520, 900);
   await open('lang=en');
   check('english labels', (await evalJs(`${CARD}.textContent`)).includes('New plan'));
 

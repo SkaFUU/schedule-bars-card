@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.1.0';
+  const VERSION = '0.2.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
 
@@ -89,6 +89,11 @@
   };
   const fmt = (m) => (m >= 1440 ? '24:00' : m2t(m).slice(0, 5));
   const clone = (o) => JSON.parse(JSON.stringify(o));
+  /** entity filter: exact ids or patterns like 'cover.*', 'light.kitchen_*' */
+  const matchEnt = (patterns, eid) => patterns.some((p) => (String(p).includes('*')
+    ? new RegExp('^' + String(p).split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(eid)
+    : p === eid));
+  const asList = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]).map(String).filter(Boolean);
 
   // ------------------------------------------------------------------ actions
   const A = (type, service, field, extra) => Object.assign({ type, service, field: field || null }, extra || {});
@@ -774,7 +779,7 @@
         const tryAdd = () => {
           const v = add.value.trim();
           const states = (this.hass && this.hass.states) || {};
-          if (!states[v] || rows.some((d) => d.entity === v)) return;
+          if (!states[v] || rows.some((d) => d.entity === v) || !this.allowed(v)) return;
           rows.push({ entity: v, start: defaultSpec(v, 'start'), end: defaultSpec(v, 'end') });
           this.setCustom(b, rows);
           this.renderPanel();
@@ -853,7 +858,7 @@
       const states = (this.hass && this.hass.states) || {};
       const used = new Set(devs.map((d) => d.entity));
       const opts = Object.keys(states)
-        .filter((eid) => !used.has(eid) && (SUPPORTED.has(domainOf(eid))))
+        .filter((eid) => !used.has(eid) && this.allowed(eid))
         .sort((a, b) => this.ename(a).localeCompare(this.ename(b)))
         .map((eid) => `<option value="${esc(eid)}">${esc(this.ename(eid))}</option>`).join('');
       el.innerHTML = `
@@ -887,13 +892,18 @@
       const add = this.root.getElementById('add');
       const tryAdd = () => {
         const v = add.value.trim();
-        if (!states[v] || used.has(v)) return;
+        if (!states[v] || used.has(v) || !this.allowed(v)) return;
         devs.push({ entity: v, start: defaultSpec(v, 'start'), end: defaultSpec(v, 'end') });
         this.renderDevices();
         this.root.getElementById('add').focus();
       };
       add.oninput = tryAdd;
       add.onchange = tryAdd;
+    }
+
+    allowed(eid) {
+      const f = asList(this.card._config.entities);
+      return f.length ? matchEnt(f, eid) : SUPPORTED.has(domainOf(eid));
     }
 
     showErr(k) { this.root.getElementById('err').textContent = k ? this.t(k) : ''; }
@@ -991,11 +1001,13 @@
     }
 
     _filtered() {
-      const f = this._config.entities;
+      const f = asList(this._config.entities);
+      const tags = asList(this._config.tags);
       let plans = this._plans || [];
-      if (Array.isArray(f) && f.length) {
-        plans = plans.filter((p) => p.devices.some((d) => f.includes(d.entity)) ||
-          p.days.flat().some((b) => b.custom && [...(b.custom.start || []), ...(b.custom.end || [])].some((a) => f.includes(a.entity_id))));
+      if (tags.length) plans = plans.filter((p) => p.schedules.some((s) => (s.tags || []).some((x) => tags.includes(x))));
+      if (f.length) {
+        plans = plans.filter((p) => p.devices.some((d) => d.entity && matchEnt(f, d.entity)) ||
+          p.days.flat().some((b) => b.custom && [...(b.custom.start || []), ...(b.custom.end || [])].some((a) => typeof a.entity_id === 'string' && matchEnt(f, a.entity_id))));
       }
       return plans.slice().sort((a, b) => this._planName(a).localeCompare(this._planName(b)));
     }
@@ -1124,7 +1136,7 @@
       for (let i = 0; i < groups.length; i++) {
         const g = groups[i];
         const old = existing[i];
-        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX)), tag])];
+        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX)), ...asList(this._config.tags), tag])];
         const data = { name, tags, repeat_type: 'repeat', weekdays: g.weekdays, timeslots: g.timeslots };
         if (old) await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: old.entity_id }, data));
         else await this._hass.callService('scheduler', 'add', data);
@@ -1143,7 +1155,7 @@
 
   // ------------------------------------------------------------------ registration
   if (typeof window !== 'undefined') {
-    window.__SBC_TEST__ = { buildPlans, planToSchedules, detectMode, encode, decode, validatePlan, t2m, m2t, DAYS };
+    window.__SBC_TEST__ = { matchEnt, buildPlans, planToSchedules, detectMode, encode, decode, validatePlan, t2m, m2t, DAYS };
   }
   if (typeof customElements !== 'undefined' && !customElements.get('schedule-bars-card')) {
     customElements.define('schedule-bars-card', ScheduleBarsCard);

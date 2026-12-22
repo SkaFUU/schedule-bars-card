@@ -89,7 +89,10 @@ async function main() {
     },
   };
   const card = document.createElement('schedule-bars-card');
-  card.setConfig({ title: q.get('title') || 'Zeitpläne' });
+  const cfg = { title: q.get('title') || 'Zeitpläne' };
+  if (q.get('entities')) cfg.entities = q.get('entities').split(',');
+  if (q.get('tags')) cfg.tags = q.get('tags').split(',');
+  card.setConfig(cfg);
   document.getElementById('wrap').appendChild(card);
   card.hass = hass;
   window.__card = card;

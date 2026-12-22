@@ -46,12 +46,29 @@ title: Schedules
 | Option | Default | Description |
 |---|---|---|
 | `title` | – | Card title |
-| `entities` | all | Only show plans that switch one of these entities |
+| `entities` | all | Only show plans that switch one of these entities, and only offer these entities when adding devices. Wildcards allowed, e.g. `cover.*` |
+| `tags` | – | Only show plans with one of these tags; new plans from this card get the tags |
 | `snap` | `15` | Snap of the bars in minutes |
 | `show_add` | `true` | Show the “New plan” button |
 | `language` | HA language | `de` or `en` |
 
 Bar colour can be themed with `--sbc-bar-color`.
+
+Several cards on one dashboard, each with its own plans:
+
+```yaml
+type: custom:schedule-bars-card
+title: Blinds
+entities:
+  - cover.*
+---
+type: custom:schedule-bars-card
+title: Garden
+tags: garden
+entities:
+  - switch.garden_pump
+  - valve.*
+```
 
 ## How plans are stored
 
