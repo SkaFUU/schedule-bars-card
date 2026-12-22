@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.3.2';
+  const VERSION = '0.3.3';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
 
@@ -919,14 +919,33 @@
         box.hidden = false;
         box.scrollTop = 0;
       };
+      // touch: first tap only opens the list, a second tap opens the keyboard for searching
+      const touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+      let wasOpen = false;
+      let refocus = false;
+      if (touch) inp.inputMode = 'none';
+      inp.onpointerdown = () => { wasOpen = !box.hidden; };
       inp.onfocus = show;
-      inp.onclick = show;
+      inp.onclick = () => {
+        if (touch && wasOpen && inp.inputMode === 'none') {
+          inp.inputMode = 'text';
+          refocus = true; inp.blur(); inp.focus(); refocus = false;
+        }
+        show();
+      };
       inp.oninput = () => { const v = inp.value.trim(); if (all.includes(v)) pick(v); else show(); };
       inp.onkeydown = (e) => {
         if (e.key === 'Enter') { const o = box.querySelector('[data-e]'); if (o) pick(o.dataset.e); }
         else if (e.key === 'Escape') { box.hidden = true; e.stopPropagation(); }
       };
-      inp.onblur = () => setTimeout(() => { box.hidden = true; }, 150);
+      inp.onblur = () => {
+        if (refocus) return;
+        setTimeout(() => {
+          if (this.root.activeElement === inp) return;
+          box.hidden = true;
+          if (touch) inp.inputMode = 'none';
+        }, 150);
+      };
       box.onpointerdown = (e) => e.preventDefault(); // keep focus on the input
       box.onclick = (e) => { const o = e.target.closest('[data-e]'); if (o) pick(o.dataset.e); };
     }

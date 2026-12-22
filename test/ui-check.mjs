@@ -261,6 +261,7 @@ try {
   await shot('09-picker');
   await viewport(390, 844, true);
   await open('lang=de');
+  await evalJs(`(() => { const mm = window.matchMedia.bind(window); window.matchMedia = (q) => q.includes('coarse') ? { matches: true } : mm(q); })()`);
   await evalJs(`${CARD}.getElementById('new').click()`);
   await sleep(300);
   await evalJs(`(${ED}).querySelector('.body').scrollTop = 1e4`);
@@ -269,6 +270,11 @@ try {
   await click(mi.x + 20, mi.y + mi.h / 2);
   await sleep(200);
   check('mobile: suggestion list shows all devices', (await evalJs(`(${ED}).querySelectorAll('.sug [data-e]').length`)) >= 4);
+  check('touch: first tap opens list without keyboard', (await evalJs(`(${ED}).getElementById('add').inputMode`)) === 'none');
+  await click(mi.x + 20, mi.y + mi.h / 2);
+  await sleep(300);
+  const kb = await evalJs(`(() => { const r=${ED}; return [r.getElementById('add').inputMode, r.activeElement && r.activeElement.id, !r.querySelector('.sug').hidden]; })()`);
+  check('touch: second tap opens keyboard, list stays', JSON.stringify(kb) === '["text","add",true]', kb);
   await evalJs(`(${ED}).querySelector('.body').scrollTop = 1e4`);
   await sleep(100);
   await shot('09b-picker-mobile');
