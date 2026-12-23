@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.3.4';
+  const VERSION = '0.3.5';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
 
@@ -461,7 +461,7 @@
     .rm:hover { background: rgba(127,127,127,.15); }
     .add { margin-top: 8px; width: 100%; }
     .pick { position: relative; flex-basis: 100%; }
-    .sug { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; max-height: 260px; overflow: auto; margin-top: 2px;
+    .sug { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; max-height: min(260px, 45dvh); overflow: auto; margin-top: 2px;
       background: var(--card-background-color, var(--ha-card-background, #fff)); border: 1px solid var(--divider-color, #ccc);
       border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
     .sug[hidden] { display: none; }
@@ -956,8 +956,11 @@
         const list = all.filter((e) => !q || e.toLowerCase().includes(q) || this.ename(e).toLowerCase().includes(q)).slice(0, 100);
         box.innerHTML = list.map((e) => `<div class="o" data-e="${esc(e)}"><div>${esc(this.ename(e))}</div><small>${esc(e)}</small></div>`).join('')
           || `<div class="o none">${esc(this.t('no_match'))}</div>`;
+        const opening = box.hidden;
         box.hidden = false;
         box.scrollTop = 0;
+        // scroll the dialog so the whole list is visible (only when it opens, not while typing)
+        if (opening) requestAnimationFrame(() => box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
       };
       // touch: first tap only opens the list, a second tap opens the keyboard for searching
       const touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);

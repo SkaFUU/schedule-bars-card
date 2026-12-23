@@ -270,8 +270,12 @@ try {
   await click(mi.x + 20, mi.y + mi.h / 2);
   await sleep(200);
   check('mobile: suggestion list shows all devices', (await evalJs(`(${ED}).querySelectorAll('.sug [data-e]').length`)) >= 4);
+  await sleep(600);
+  const vis = await evalJs(`(() => { const r=${ED}; const s=r.querySelector('.sug').getBoundingClientRect(); const b=r.querySelector('.body').getBoundingClientRect(); return [Math.round(s.top), Math.round(s.bottom), Math.round(b.top), Math.round(b.bottom)]; })()`);
+  check('mobile: list scrolled fully into view', vis[0] >= vis[2] && vis[1] <= vis[3] + 1, vis);
   check('touch: first tap opens list without keyboard', (await evalJs(`(${ED}).getElementById('add').inputMode`)) === 'none');
-  await click(mi.x + 20, mi.y + mi.h / 2);
+  const mi2 = await rectOf(ED, '#add');
+  await click(mi2.x + 20, mi2.y + mi2.h / 2);
   await sleep(300);
   const kb = await evalJs(`(() => { const r=${ED}; return [r.getElementById('add').inputMode, r.activeElement && r.activeElement.id, !r.querySelector('.sug').hidden]; })()`);
   check('touch: second tap opens keyboard, list stays', JSON.stringify(kb) === '["text","add",true]', kb);
