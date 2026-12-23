@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/SkaFUU/schedule-bars-card/main/docs/logo.png" alt="Schedule Bars Card" width="120" align="right">
+
 # Schedule Bars Card
 
 A Home Assistant dashboard card for creating and editing time schedules by **dragging bars in a week grid** – like the editor of the built-in schedule helper, but it switches your devices directly. No helper + automation needed, and it works for **non-admin users**.

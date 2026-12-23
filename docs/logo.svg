@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e88e5"/>
+      <stop offset="1" stop-color="#0b3d91"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#cfe8ff"/>
+    </linearGradient>
+    <linearGradient id="hot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd54f"/>
+      <stop offset="1" stop-color="#ffa000"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <!-- hour lines -->
+  <g stroke="#ffffff" stroke-opacity=".14" stroke-width="2">
+    <line x1="36" y1="72" x2="220" y2="72"/>
+    <line x1="36" y1="112" x2="220" y2="112"/>
+    <line x1="36" y1="152" x2="220" y2="152"/>
+    <line x1="36" y1="192" x2="220" y2="192"/>
+  </g>
+  <!-- day columns -->
+  <g fill="#ffffff" fill-opacity=".10">
+    <rect x="36" y="44" width="20" height="172" rx="10"/>
+    <rect x="63" y="44" width="20" height="172" rx="10"/>
+    <rect x="90" y="44" width="20" height="172" rx="10"/>
+    <rect x="117" y="44" width="20" height="172" rx="10"/>
+    <rect x="144" y="44" width="20" height="172" rx="10"/>
+    <rect x="171" y="44" width="20" height="172" rx="10"/>
+    <rect x="198" y="44" width="20" height="172" rx="10"/>
+  </g>
+  <!-- bars -->
+  <g fill="url(#bar)">
+    <rect x="36" y="64" width="20" height="44" rx="10"/>
+    <rect x="36" y="150" width="20" height="40" rx="10"/>
+    <rect x="63" y="64" width="20" height="44" rx="10"/>
+    <rect x="63" y="150" width="20" height="40" rx="10"/>
+    <rect x="90" y="64" width="20" height="44" rx="10"/>
+    <rect x="90" y="150" width="20" height="40" rx="10"/>
+    <rect x="117" y="64" width="20" height="44" rx="10"/>
+    <rect x="144" y="64" width="20" height="44" rx="10"/>
+    <rect x="144" y="150" width="20" height="40" rx="10"/>
+    <rect x="171" y="96" width="20" height="100" rx="10"/>
+    <rect x="198" y="96" width="20" height="100" rx="10"/>
+  </g>
+  <!-- the bar being dragged -->
+  <rect x="113" y="126" width="28" height="74" rx="14" fill="url(#hot)" stroke="#ffffff" stroke-width="4"/>
+  <rect x="121" y="134" width="12" height="4" rx="2" fill="#ffffff" fill-opacity=".85"/>
+  <rect x="121" y="188" width="12" height="4" rx="2" fill="#ffffff" fill-opacity=".85"/>
+</svg>
