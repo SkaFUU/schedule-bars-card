@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.3.3';
+  const VERSION = '0.3.4';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
 
@@ -22,6 +22,7 @@
       add_device: 'Gerät hinzufügen …', no_match: 'Kein passendes Gerät', save: 'Speichern', cancel: 'Abbrechen', delete_plan: 'Plan löschen',
       delete_bar: 'Balken löschen', copy_day: 'Diesen Tag auf alle Tage kopieren', from: 'Von', to: 'Bis',
       hint: 'Ziehen zum Anlegen · Balken ziehen zum Verschieben · Rand ziehen zum Ändern · Antippen für Details',
+      hint_touch: 'Wischen zum Scrollen · kurz halten und ziehen zum Anlegen, Verschieben oder Ändern · Antippen für Details',
       none: '—', on: 'Ein', off: 'Aus', open: 'Öffnen', close: 'Schließen', position: 'Position',
       brightness: 'Helligkeit', temperature: 'Temperatur', value: 'Wert', option: 'Option',
       activate: 'Aktivieren', run: 'Ausführen', lock: 'Sperren', unlock: 'Entsperren', press: 'Drücken',
@@ -53,6 +54,7 @@
       add_device: 'Add device …', no_match: 'No matching device', save: 'Save', cancel: 'Cancel', delete_plan: 'Delete plan',
       delete_bar: 'Delete bar', copy_day: 'Copy this day to all days', from: 'From', to: 'To',
       hint: 'Drag to create · drag a bar to move · drag an edge to resize · tap for details',
+      hint_touch: 'Swipe to scroll · hold and drag to create, move or resize · tap for details',
       none: '—', on: 'On', off: 'Off', open: 'Open', close: 'Close', position: 'Position',
       brightness: 'Brightness', temperature: 'Temperature', value: 'Value', option: 'Option',
       activate: 'Activate', run: 'Run', lock: 'Lock', unlock: 'Unlock', press: 'Press',
@@ -420,12 +422,12 @@
     .seg button + button { border-left: 1px solid var(--divider-color, #ccc); }
     .seg button.on { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
     .hint { font-size: .78em; color: var(--secondary-text-color, #727272); margin: 2px 0 8px; }
-    .grid { user-select:none; -webkit-user-select:none; }
+    .grid { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
     .gh, .gb { display:grid; grid-template-columns: 38px repeat(var(--n), 1fr); gap: 4px; }
     .ch { text-align:center; font-size:.85em; font-weight:500; padding: 2px 0 4px; }
     .tc { position:relative; }
     .hl { position:absolute; right:4px; font-size: 10px; color: var(--secondary-text-color, #727272); transform: translateY(-50%); }
-    .col { position:relative; border-radius: 6px; touch-action: none; cursor: crosshair;
+    .col { position:relative; border-radius: 6px; touch-action: pan-y; cursor: crosshair;
       background-color: color-mix(in srgb, var(--primary-text-color, #000) 4%, transparent);
       background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--h) - 1px), color-mix(in srgb, var(--primary-text-color, #000) 10%, transparent) calc(var(--h) - 1px), color-mix(in srgb, var(--primary-text-color, #000) 10%, transparent) var(--h)); }
     .col .bar { position:absolute; left:3px; right:3px; border-radius: 6px; cursor: grab; overflow:hidden;
@@ -545,7 +547,7 @@
             <div class="seg" id="mode">
               ${['daily', 'week', 'single'].map((m) => `<button data-m="${m}" class="${this.mode === m ? 'on' : ''}">${t('mode_' + m)}</button>`).join('')}
             </div>
-            <div class="hint">${t('hint')}</div>
+            <div class="hint">${t(window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 'hint_touch' : 'hint')}</div>
             <div id="grid"></div>
             <div id="panel"></div>
             <h3>${t('devices')}</h3>
@@ -567,6 +569,9 @@
       $('name').oninput = (e) => { this.plan.name = e.target.value; };
       $('mode').onclick = (e) => { const b = e.target.closest('button'); if (b) this.setMode(b.dataset.m); };
       $('grid').addEventListener('pointerdown', (e) => this.onDown(e));
+      $('grid').addEventListener('contextmenu', (e) => e.preventDefault());
+      // while a touch drag is active, stop the page from scrolling
+      $('grid').addEventListener('touchmove', (e) => { if (this._touchDrag && e.cancelable) e.preventDefault(); }, { passive: false });
       this.renderGrid();
       this.renderPanel();
       this.renderDevices();
@@ -619,10 +624,43 @@
       if (now) col.appendChild(now);
     }
 
+    // touch: a swipe scrolls; hold ~300 ms to drag (create/move/resize); a short tap selects or creates
     onDown(e) {
       const col = e.target.closest('.col');
       if (!col || e.button > 0) return;
-      e.preventDefault();
+      if (e.pointerType !== 'touch') { e.preventDefault(); this.startOp(e, e.target); return; }
+      const tgt = e.target;
+      const x0 = e.clientX;
+      const y0 = e.clientY;
+      let done = false;
+      const end = () => {
+        done = true;
+        clearTimeout(tm);
+        window.removeEventListener('pointermove', pm);
+        window.removeEventListener('pointerup', pu);
+        window.removeEventListener('pointercancel', end);
+      };
+      const pm = (ev) => { if (ev.pointerId === e.pointerId && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) end(); };
+      const pu = (ev) => {
+        if (ev.pointerId !== e.pointerId || done) return;
+        end();
+        const up = this.startOp(e, tgt);
+        if (up) up();
+      };
+      const tm = setTimeout(() => {
+        if (done) return;
+        end();
+        if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) { /* ignore */ } }
+        this._touchDrag = true;
+        this.startOp(e, tgt);
+      }, 300);
+      window.addEventListener('pointermove', pm);
+      window.addEventListener('pointerup', pu);
+      window.addEventListener('pointercancel', end);
+    }
+
+    startOp(e, tgt) {
+      const col = tgt.closest('.col');
       const ci = Number(col.dataset.col);
       const bars = this.colBars(ci);
       const H = this.hourH();
@@ -630,7 +668,7 @@
       const rect = col.getBoundingClientRect();
       const rawMin = (y) => ((y - rect.top) / H) * 60;
       const snapMin = (y) => clamp(Math.round(rawMin(y) / snap) * snap, 0, 1440);
-      const barEl = e.target.closest('.bar');
+      const barEl = tgt.closest('.bar');
       let op;
       if (barEl) {
         const b = bars[Number(barEl.dataset.i)];
@@ -653,7 +691,7 @@
         bars.sort((a, b) => a.s - b.s);
         op = { kind: 'new', bar: nb, anchor: m0, lo, hi, y0: e.clientY, moved: false };
       }
-      col.setPointerCapture(e.pointerId);
+      try { col.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone (tap) */ }
       const move = (ev) => {
         if (Math.abs(ev.clientY - op.y0) > 3) op.moved = true;
         if (!op.moved) return;
@@ -681,6 +719,7 @@
         this.refreshCol(col, ci);
       };
       const up = () => {
+        this._touchDrag = false;
         col.removeEventListener('pointermove', move);
         col.removeEventListener('pointerup', up);
         col.removeEventListener('pointercancel', up);
@@ -694,6 +733,7 @@
       col.addEventListener('pointermove', move);
       col.addEventListener('pointerup', up);
       col.addEventListener('pointercancel', up);
+      return up;
     }
 
     renderPanel() {

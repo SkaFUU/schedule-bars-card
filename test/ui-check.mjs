@@ -320,6 +320,35 @@ try {
 
   check('config editor keeps new empty tag field', ce.keep === '["Garten",""]["Garten"]', ce.keep);
 
+  // touch: swipe scrolls, tap creates 1 h, hold+drag creates a range
+  await viewport(390, 560, true);
+  await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await open('lang=de');
+  await evalJs(`${CARD}.getElementById('new').click()`);
+  await sleep(300);
+  const tp = (type, x, y) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const barsN = () => evalJs(`(${ED}).querySelectorAll('.col .bar').length`);
+  let tc = await rectOf(ED, '.col[data-col="0"]');
+  const sx = tc.x + tc.w / 2;
+  const top0 = await evalJs(`(${ED}).querySelector('.body').scrollTop`);
+  const sy = 470;
+  await send('Input.synthesizeScrollGesture', { x: Math.round(sx), y: Math.round(sy), yDistance: -300, gestureSourceType: 'touch', speed: 1200 });
+  await sleep(500);
+  const top1 = await evalJs(`(${ED}).querySelector('.body').scrollTop`);
+  check('touch: swipe creates no bar', (await barsN()) === 0);
+  tc = await rectOf(ED, '.col[data-col="0"]');
+  await tp('touchStart', sx, tc.y + 40); await sleep(60); await tp('touchEnd'); await sleep(300);
+  const tapBars = await evalJs(`JSON.stringify((${ED}).querySelectorAll('.col .bar').length)`);
+  check('touch: tap creates a bar', tapBars === '1', tapBars);
+  tc = await rectOf(ED, '.col[data-col="0"]');
+  await tp('touchStart', sx, tc.y + 150); await sleep(450);
+  for (let i = 1; i <= 6; i++) { await tp('touchMove', sx, tc.y + 150 + i * 15); await sleep(16); }
+  await tp('touchEnd'); await sleep(300);
+  const top2 = await evalJs(`(${ED}).querySelector('.body').scrollTop`);
+  const hb = await evalJs(`[...(${ED}).querySelectorAll('.col .bar span')].map(s => s.textContent)`);
+  check('touch: hold+drag creates a range, no scroll', (await barsN()) === 2 && hb.some((x) => x.startsWith('10:30')) && top2 === top1, [hb, top1, top2]);
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+
   // English
   await viewport(520, 900);
   await open('lang=en');
