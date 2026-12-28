@@ -416,6 +416,50 @@ try {
   const gst = await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Garden').querySelectorAll('.b.skipd').length`);
   check('overview: Garden still one plan, off bar grey', (await evalJs(`${CARD}.querySelectorAll('.plan').length`)) === 4 && gst === 1, gst);
 
+  // tap on a bar in the overview: skip once / active again
+  {
+  await open('lang=de&skip=1');
+  const planQ = (n) => `[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent===${JSON.stringify(n)})`;
+  const tapBar = async (n, i, dx = 0) => {
+    const r = await evalJs(`(() => { const r = ${planQ(n)}.querySelectorAll('.b')[${i}].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await evalJs('window.__calls.length = 0');
+    await click(r[0] + dx, r[1]);
+    await sleep(500);
+    return evalJs('window.__calls');
+  };
+  const barInfo = (n) => evalJs(`(() => { const p = ${planQ(n)}; return [[...p.querySelectorAll('.b')].map(b => b.classList.contains('skipd')), p.querySelector('.sn')?.textContent || '', !!${ED}]; })()`);
+  let tc = await tapBar('Garden', 1);
+  let bi = await barInfo('Garden');
+  check('tap on a bar: only this bar grey + note, editor stays closed', JSON.stringify(bi[0]) === '[false,true]' && bi[1].includes('20:00–20:45 ausgesetzt') && !bi[2], bi);
+  const ta = tc.find((c) => c.service === 'add');
+  check('tap on a bar: own schedule, back on after the next run', ta && ta.data.tags.includes('sbc_bar') && ta.data.start_date >= tmr && ta.data.start_date < '2099', tc.map((c) => [c.service, c.data.start_date]));
+  await shot('13b-overview-bar-skipped');
+  tc = await tapBar('Garden', 1);
+  bi = await barInfo('Garden');
+  check('tap again: active, extra schedule removed', JSON.stringify(bi[0]) === '[false,false]' && !bi[1] && tc.some((c) => c.service === 'remove') && !bi[2], [bi, tc.map((c) => c.service)]);
+  await tapBar('Kitchen blind', 1, 10);
+  bi = await barInfo('Kitchen blind');
+  check('tap next to a small point still hits it', JSON.stringify(bi[0]) === '[false,true,false]', bi);
+  await tapBar('Coffee', 1);
+  bi = await barInfo('Coffee');
+  check('week view: only the weekend bar is skipped', JSON.stringify(bi[0]) === '[false,true]', bi);
+  await evalJs(`(() => { const c = window.__card, p = c._plans.find(x => x.name === 'Garden'), n = new Date(), m = n.getHours() * 60 + n.getMinutes(); p.days = p.days.map(() => [{ s: Math.max(0, m - 30), e: Math.min(1440, m + 30) }]); c._render(); })()`);
+  tc = await tapBar('Garden', 0);
+  check('running bar: skipped until tomorrow and ended now', tc.some((c) => c.data.start_date === tmr) && tc.at(-1).domain === 'switch' && tc.at(-1).service === 'turn_off' && tc.at(-1).data.entity_id === 'switch.garden_pump', tc.map((c) => [c.domain, c.service, c.data.start_date]));
+  tc = await tapBar('Evening light', 0);
+  check('switched off plan: tap opens the editor', !tc.length && await evalJs(`!!${ED}`), tc);
+  await open('lang=de');
+  await tapBar('Garden', 1);
+  check('without allow_skip: tap opens the editor', await evalJs(`!!${ED}`));
+  await open('lang=de&skip=1&view=compact&plan=sbc-demo2');
+  await tapBar('Garden', 1);
+  bi = await barInfo('Garden');
+  check('compact: tap skips the bar', JSON.stringify(bi[0]) === '[false,true]' && !bi[2], bi);
+  await evalJs(`${planQ('Garden')}.querySelector('.pn').click()`);
+  await sleep(200);
+  check('tap on the name still opens the editor', await evalJs(`!!${ED}`));
+  }
+
   // end action as hold slot, option per plan
   const openGarden = () => evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Garden').querySelector('.pn').click()`);
   const gardenSave = async (toggle) => {

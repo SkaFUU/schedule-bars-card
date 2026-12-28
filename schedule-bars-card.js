@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.6.1';
+  const VERSION = '0.7.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
   // schedules holding single bars with an own start date (skipped once / switched off)
@@ -64,7 +64,7 @@
       cfg_allow_skip: 'Aussetzen erlauben', cfg_show_toggle: 'Ein/Aus-Schalter anzeigen', all_plans: 'Alle Pläne',
       skip: 'Aussetzen', skip_today: 'Heute aussetzen', back_on: 'Wieder ab', resume: 'Fortsetzen',
       paused_until: 'ausgesetzt · wieder ab {d}', today_l: 'Heute',
-      bar_active: 'Aktiv', bar_once: 'Einmal aussetzen', bar_off: 'Aus', bar_back: 'Ausgesetzt, wieder ab {d}',
+      bar_active: 'Aktiv', bar_once: 'Einmal aussetzen', bar_off: 'Aus', bar_back: 'Ausgesetzt, wieder ab {d}', bar_is_off: 'aus', bar_tap_on: 'wieder aktivieren',
       err_gap: 'Zwischen zwei Schaltzeiten müssen mindestens 2 Minuten liegen.',
       hold: 'Verpasstes Ausschalten nachholen',
       hold_hint: 'War ein Gerät beim Ende nicht erreichbar, wird die Aktion nachgeholt, sobald es wieder da ist. Dafür läuft „Beim Ende“ auch sofort, wenn der Plan außerhalb eines Balkens gespeichert oder eingeschaltet wird.',
@@ -116,7 +116,7 @@
       cfg_allow_skip: 'Allow skipping', cfg_show_toggle: 'Show on/off switch', all_plans: 'All plans',
       skip: 'Skip', skip_today: 'Skip today', back_on: 'Back on', resume: 'Resume',
       paused_until: 'skipped · back on {d}', today_l: 'Today',
-      bar_active: 'Active', bar_once: 'Skip once', bar_off: 'Off', bar_back: 'Skipped, back on {d}',
+      bar_active: 'Active', bar_once: 'Skip once', bar_off: 'Off', bar_back: 'Skipped, back on {d}', bar_is_off: 'off', bar_tap_on: 'activate again',
       err_gap: 'Switching times must be at least 2 minutes apart.',
       hold: 'Catch up on missed end actions',
       hold_hint: 'If a device was unavailable at the end, the action runs as soon as it is back. In return, “At end” also runs right away when the plan is saved or switched on outside of a bar.',
@@ -548,6 +548,31 @@
     return times.some((m, i) => i > 0 && m - times[i - 1] < 2);
   }
 
+  /** start date that skips the current or next run of a bar on the given weekdays */
+  function nextFrom(g, b, now) {
+    now = now || new Date();
+    const nowM = now.getHours() * 60 + now.getMinutes();
+    for (let k = 0; k <= 7; k++) {
+      const dt = addDays(now, k);
+      if (g.includes((dt.getDay() + 6) % 7) && (k > 0 || (b.pt ? b.s : b.e) > nowM)) return ymd(addDays(dt, 1));
+    }
+    return ymd(addDays(now, 1));
+  }
+
+  /** end actions of bars that are running now in the old plan and are skipped / off in the new one */
+  function stoppedActions(old, plan, now) {
+    now = now || new Date();
+    const today = ymd(now);
+    const later = (x) => !!x && x > today;
+    if (!old || old.rule || plan.rule || later(old.pause)) return [];
+    const d = (now.getDay() + 6) % 7;
+    const m = now.getHours() * 60 + now.getMinutes();
+    const endA = plan.devices.filter((x) => x.end).map((x) => encode(x.entity, x.end)).filter(Boolean);
+    return old.days[d].filter((b) => !b.pt && !later(b.from) && b.s <= m && m < b.e)
+      .flatMap((b) => plan.days[d].filter((n) => n.s === b.s && n.e === b.e && later(n.from)))
+      .flatMap((n) => clone(n.custom && n.custom.end ? n.custom.end : endA));
+  }
+
   function validatePlan(plan) {
     if (plan.rule) return validateRule(plan);
     if (!plan.days.some((b) => b.length)) return 'err_no_bars';
@@ -587,6 +612,12 @@
     .tk .b.p { width: 8px !important; margin-left: -4px; border-radius: 50%; top: 3px; bottom: 3px; }
     .plan.cp .tk { height: 18px; border-radius: 9px; }
     .tk .b.skipd { opacity: .3; filter: grayscale(1); }
+    .plan.sk .tk { height: 22px; border-radius: 11px; }
+    .plan.sk .tk .b { border-radius: 11px; }
+    .plan.sk .tk .b.p { width: 12px !important; margin-left: -6px; top: 5px; bottom: 5px; border-radius: 50%; }
+    .tk .b:focus-visible { outline: 2px solid var(--primary-text-color); outline-offset: -2px; }
+    .plan.busy { opacity: .6; pointer-events: none; }
+    .sn { font-size: .8em; color: var(--secondary-text-color); margin: 3px 0 0 var(--lw); }
     .ic { flex:none; width:32px; height:32px; border-radius:50%; border:1px solid var(--divider-color); background:transparent;
       color: var(--secondary-text-color); cursor:pointer; font-size: 14px; line-height: 1; padding: 0; }
     .ic.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
@@ -1093,7 +1124,7 @@
         const x = e.target.closest('button') && e.target.closest('button').dataset.x;
         if (!x) return;
         if (x === 'on') delete b.from;
-        else b.from = x === 'off' ? OFF_DATE : this.nextFrom(this.groups()[s.ci], b);
+        else b.from = x === 'off' ? OFF_DATE : nextFrom(this.groups()[s.ci], b);
         this.commitCol(s.ci);
         this.renderGrid();
         this.renderPanel();
@@ -1150,17 +1181,6 @@
         this.renderGrid();
         this.renderPanel();
       };
-    }
-
-    /** start date that skips the next run of a bar on the given weekdays */
-    nextFrom(g, b) {
-      const now = new Date();
-      const nowM = now.getHours() * 60 + now.getMinutes();
-      for (let k = 0; k <= 7; k++) {
-        const dt = addDays(now, k);
-        if (g.includes((dt.getDay() + 6) % 7) && (k > 0 || b.s > nowM)) return ymd(addDays(dt, 1));
-      }
-      return ymd(addDays(now, 1));
     }
 
     /** custom action lists of a bar -> editable rows {entity, start, end} */
@@ -1380,6 +1400,8 @@
       const first = !this._hass;
       this._hass = h;
       if (first) { this._load(); this._subscribe(); return; }
+      // new day: skipped bars and plans may be active again
+      if (this._day && this._day !== todayStr()) { this._day = todayStr(); this._load(); }
       const sig = this._sig();
       // do not rebuild while a date is being picked in the skip menu
       const busy = this._skipOpen && this.shadowRoot && this.shadowRoot.activeElement && this.shadowRoot.activeElement.tagName === 'INPUT';
@@ -1411,6 +1433,7 @@
         const items = await this._hass.callWS({ type: 'scheduler' });
         this._error = null;
         this._plans = buildPlans(items);
+        this._day = todayStr();
       } catch (e) {
         this._error = e && e.code === 'unknown_command' ? this.t('no_component') : ((e && e.message) || String(e));
       }
@@ -1506,24 +1529,29 @@
           const mode = detectMode(p.days);
           const en = this._enabled(p);
           const paused = !!(p.pause && p.pause > todayS);
-          const track = (label, bars, isToday) => `<div class="tr"><span class="tl">${esc(label)}</span><div class="tk">${bars.map((b) => `<div class="b${b.custom ? ' c' : ''}${b.pt ? ' p' : ''}${b.from ? ' skipd' : ''}" style="left:${(b.s / 1440) * 100}%;width:${((b.e - b.s) / 1440) * 100}%"></div>`).join('')}${isToday ? `<div class="now" style="left:${nowPct}%"></div>` : ''}</div></div>`;
+          const canSkip = c.allow_skip && !p.readonly && !p.incomplete && en;
+          const tap = canSkip && !paused && !p.rule;
+          const time = (b) => (b.pt ? fmt(b.s) : `${fmt(b.s)}–${fmt(b.e)}`);
+          const barNote = (b) => `${time(b)} ${b.from >= OFF_DATE ? this.t('bar_is_off') : this.t('paused_until', { d: this.fmtDate(b.from) })}`;
+          const barTip = (b) => (b.from ? `${barNote(b)} – ${this.t('bar_tap_on')}` : `${time(b)} – ${this.t('bar_once')}`);
+          const notes = p.rule ? [] : [...new Set((compact ? p.days[today] : p.days.flat()).filter((b) => b.from).map(barNote))];
+          const track = (label, bars, isToday, day) => `<div class="tr"><span class="tl">${esc(label)}</span><div class="tk" data-d="${day}">${bars.map((b, i) => `<div${tap ? ` role="button" tabindex="0" data-b="${i}" title="${esc(barTip(b))}" aria-label="${esc(barTip(b))}" aria-pressed="${!!b.from}"` : ''} class="b${b.custom ? ' c' : ''}${b.pt ? ' p' : ''}${b.from ? ' skipd' : ''}" style="left:${(b.s / 1440) * 100}%;width:${((b.e - b.s) / 1440) * 100}%"></div>`).join('')}${isToday ? `<div class="now" style="left:${nowPct}%"></div>` : ''}</div></div>`;
           const rows = p.rule
             ? (p.incomplete || p.readonly ? '' : `<div class="rl"><b>${esc(this._sensorText(p.rule.sensor))}</b><span>${esc(this._ruleText(p.rule))}</span></div>`)
             : compact
-            ? track(this.t('today_l'), p.days[today], true)
-            : GROUPS[mode].map((g) => track(g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]], p.days[g[0]], g.includes(today))).join('');
+            ? track(this.t('today_l'), p.days[today], true, today)
+            : GROUPS[mode].map((g) => track(g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]], p.days[g[0]], g.includes(today), g[0])).join('');
           const devs = p.devices.filter((d) => d.entity).length;
           const status = p.readonly
             ? `<span class="ro">⚠ ${esc(this.t(p.readonly))}</span>`
             : p.incomplete ? `<span class="ro">⚠ ${t('rule_incomplete')}</span>`
             : !en ? t('paused') : paused ? esc(this.t('paused_until', { d: this.fmtDate(p.pause) })) : esc(p.rule ? this._ename(p.rule.sensor) : this._next(p));
-          const canSkip = c.allow_skip && !p.readonly && !p.incomplete && en;
           const menu = canSkip && this._skipOpen === p.key ? `<div class="skm">
               <button class="btn" data-sa="today">${t('skip_today')}</button>
               <label>${t('back_on')} <input type="date" data-sa="until" min="${ymd(addDays(now, 1))}" value="${esc(p.pause || '')}"></label>
               ${paused ? `<button class="btn" data-sa="resume">${t('resume')}</button>` : ''}
             </div>` : '';
-          return `<div class="plan${en && !paused ? '' : ' off'}${compact ? ' cp' : ''}" data-k="${esc(p.key)}">
+          return `<div class="plan${en && !paused ? '' : ' off'}${compact ? ' cp' : ''}${tap ? ' sk' : ''}${this._busyKey === p.key ? ' busy' : ''}" data-k="${esc(p.key)}">
               <div class="ph">
                 <div class="pt"><div class="pn">${esc(this._planName(p))}</div><div class="ps">${p.name && devs ? esc(p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity)).join(', ')) + ' · ' : ''}${status}</div></div>
                 ${canSkip ? `<button class="ic${paused ? ' on' : ''}" data-sk="${esc(p.key)}" title="${t('skip')}" aria-label="${t('skip')}">⏸</button>` : ''}
@@ -1531,6 +1559,7 @@
               </div>
               ${menu}
               ${rows}
+              ${notes.length ? `<div class="sn">${notes.slice(0, 3).map(esc).join('<br>')}${notes.length > 3 ? ' …' : ''}</div>` : ''}
             </div>`;
         }).join('') : `<div class="msg">${t('no_plans')}</div>`;
       }
@@ -1566,9 +1595,54 @@
         el.onclick = (e) => {
           if (e.target.closest('.tg') || e.target.closest('.skm') || e.target.closest('.ic')) return;
           const p = (this._plans || []).find((x) => x.key === el.dataset.k);
-          if (p) this.openEditor(p);
+          const hit = el.classList.contains('sk') ? this._barAt(e) : null;
+          if (hit) this._toggleBar(el.dataset.k, hit.day, hit.idx);
+          else if (p) this.openEditor(p);
+        };
+        el.onkeydown = (e) => {
+          if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.dataset || e.target.dataset.b == null) return;
+          e.preventDefault();
+          this._toggleBar(el.dataset.k, Number(e.target.closest('.tk').dataset.d), Number(e.target.dataset.b));
         };
       });
+    }
+
+    /** bar under a tap in the overview, small bars get a wider touch area */
+    _barAt(e) {
+      const tk = e.target.closest('.tk');
+      if (!tk) return null;
+      let best = null;
+      tk.querySelectorAll('.b').forEach((b) => {
+        const r = b.getBoundingClientRect();
+        const pad = Math.max(4, (28 - r.width) / 2);
+        const dist = Math.max(r.left - e.clientX, e.clientX - r.right, 0);
+        if (dist <= pad && (!best || dist < best.dist)) best = { dist, idx: Number(b.dataset.b) };
+      });
+      return best && { day: Number(tk.dataset.d), idx: best.idx };
+    }
+
+    /** tap on a bar in the overview: skip it once / active again, on all days of its row */
+    async _toggleBar(key, day, idx) {
+      const p = (this._plans || []).find((x) => x.key === key);
+      if (!p || p.readonly || this._busyKey) return;
+      const plan = clone(p);
+      const g = GROUPS[detectMode(p.days)].find((x) => x.includes(day));
+      const bar = p.days[day][idx];
+      if (!bar) return;
+      const from = bar.from ? null : nextFrom(g, bar);
+      for (const d of g) {
+        const b = plan.days[d][idx];
+        if (from) b.from = from; else delete b.from;
+      }
+      this._busyKey = key;
+      this._render();
+      try {
+        await this.savePlan(plan);
+      } catch (e) {
+        window.alert((e && (e.message || e.code)) || String(e));
+      }
+      this._busyKey = null;
+      this._render();
     }
 
     async _toggle(key, on) {
@@ -1605,6 +1679,7 @@
     }
 
     async savePlan(plan) {
+      const stop = plan.key && this._enabled(plan) ? stoppedActions((this._plans || []).find((p) => p.key === plan.key), plan) : [];
       const groups = planToSchedules(plan);
       const tag = plan.tag || `${TAG_PREFIX}${Math.random().toString(36).slice(2, 8)}`;
       const name = (plan.name || '').trim() || null;
@@ -1622,6 +1697,11 @@
       }
       for (const old of existing.filter((s) => !used.has(s))) {
         await this._hass.callService('scheduler', 'remove', { entity_id: old.entity_id });
+      }
+      // a running bar was skipped: its end would never come, so end it now
+      for (const a of stop) {
+        const [dom, srv] = a.service.split('.');
+        await this._hass.callService(dom, srv, Object.assign({}, a.service_data, a.entity_id ? { entity_id: a.entity_id } : {}));
       }
       await this._load();
       // schedules added to a switched off plan start switched on
@@ -1739,7 +1819,7 @@
 
   // ------------------------------------------------------------------ registration
   if (typeof window !== 'undefined') {
-    window.__SBC_TEST__ = { matchEnt, buildPlans, planToSchedules, detectMode, encode, decode, validatePlan, t2m, m2t, DAYS };
+    window.__SBC_TEST__ = { matchEnt, buildPlans, planToSchedules, detectMode, encode, decode, validatePlan, nextFrom, stoppedActions, t2m, m2t, DAYS };
   }
   if (typeof customElements !== 'undefined' && !customElements.get('schedule-bars-card')) {
     customElements.define('schedule-bars-card', ScheduleBarsCard);

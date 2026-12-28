@@ -19,7 +19,7 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
 - **Own actions per bar**, overriding the plan's device table
 - **Mini rules**: switch by a sensor instead of the time, e.g. “on below 3 °C, off above 5 °C”, optionally only in a time window
 - Enable / pause a plan with one toggle, shows the next change
-- **Skip** (optional): skip a plan today or until a date, or skip a single bar once / turn it off
+- **Skip** (optional): skip a plan today or until a date, or **tap a bar** to skip only this bar once (it turns grey), tap again to undo
 - **Compact view**: only today's row, for one plan or a few devices – small cards next to other cards
 - **Catches up on missed end actions**: if a device was offline at the end time, it is switched as soon as it is back (can be turned off per plan)
 - Manual switching keeps working – the schedule only acts at the times you set
@@ -61,7 +61,7 @@ All options can be set in the visual card editor.
 | `show_add` | `true` | Show the “New plan” button |
 | `view` | `week` | `compact` = only today's row per plan |
 | `plan` | – | Only show this plan (its `sbc-…` tag, selectable in the card editor) |
-| `allow_skip` | `false` | Show skip buttons: per plan “Skip today / Back on (date) / Resume”, per bar “Active / Skip once / Off” |
+| `allow_skip` | `false` | Allow skipping: ⏸ per plan (“Skip today / Back on (date) / Resume”), tap a bar in the overview to skip it once, and “Active / Skip once / Off” per bar in the editor. To open the editor, tap the plan name |
 | `show_toggle` | `true` | Show the on/off toggle per plan |
 | `language` | HA language | `de` or `en` |
 
@@ -121,13 +121,15 @@ The end slot lasts until one second before the next bar (e.g. `11:00:00`–`06:5
 
 Skipping uses the `start_date` of the schedules: a skipped plan gets the date it starts again. A bar that is skipped once or turned off is stored in its own schedule (extra tag `sbc_bar`) with its own start date (`2099-12-31` = off). Once that date has passed, the card merges the bar back into the plan on the next save.
 
+If a bar is skipped or turned off while it is running, the card runs its end actions right away. A device that is offline at that moment is not caught up. Undoing this while the bar's time is still running starts it again. Like every save, skipping also re-runs the actions of the time slot that is active in the rest of the plan.
+
 A mini rule is stored as two daily schedules with a tracked sensor condition (extra tags `sbc_rule_on` and `sbc_rule_off`), plus a third one for the off action at the end of a time window (`sbc_rule_end`).
 
 Note: as in the Scheduler Component, actions run when a slot starts. When a plan is saved or enabled during a slot, the actions of that slot run again; after a Home Assistant restart only if the slot started while Home Assistant was down.
 
 ## Deutsch
 
-Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Mini-Regeln schalten nach einem Sensorwert statt nach der Uhrzeit, z. B. „unter 3 °C ein, über 5 °C aus“, auf Wunsch nur in einem Zeitfenster. Optional aussetzen (heute / bis Datum, einzelner Balken einmal oder dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
+Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Mini-Regeln schalten nach einem Sensorwert statt nach der Uhrzeit, z. B. „unter 3 °C ein, über 5 °C aus“, auf Wunsch nur in einem Zeitfenster. Optional aussetzen (heute / bis Datum, einzelner Balken durch Antippen einmal, im Editor auch dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
 
 ## Development
 

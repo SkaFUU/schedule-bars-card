@@ -281,6 +281,32 @@ ok('switching times at least 2 minutes apart', () => {
   assert.strictEqual(p([{ s: 420, e: 421, pt: true }, { s: 422, e: 480 }, { s: 480, e: 482 }]), null);
 });
 
+// 12. tap on a bar: skip the current or next run
+ok('nextFrom / stoppedActions', () => {
+  const all = [0, 1, 2, 3, 4, 5, 6];
+  const tue = (h, m) => new Date(2026, 11, 29, h, m); // Tuesday
+  const bar = { s: 600, e: 660 };
+  assert.strictEqual(M.nextFrom(all, bar, tue(9, 0)), '2026-12-30'); // later today
+  assert.strictEqual(M.nextFrom(all, bar, tue(10, 30)), '2026-12-30'); // running
+  assert.strictEqual(M.nextFrom(all, bar, tue(11, 0)), '2026-12-31'); // over: tomorrow is skipped
+  assert.strictEqual(M.nextFrom([1], bar, tue(12, 0)), '2027-01-06'); // only Tuesdays
+  assert.strictEqual(M.nextFrom([5, 6], bar, tue(9, 0)), '2027-01-03');
+  assert.strictEqual(M.nextFrom(all, { s: 600, e: 601, pt: true }, tue(10, 0)), '2026-12-31'); // point has run
+  const mk = (x, extra) => Object.assign({ devices: devX(), schedules: [], pause: null, days: week(() => [Object.assign({}, bar, x)]) }, extra);
+  const st = (o, n, t) => J(M.stoppedActions(o, n, t)).map((a) => a.service);
+  const skip = { from: '2026-12-30' };
+  assert.deepStrictEqual(st(mk(), mk(skip), tue(10, 30)), ['switch.turn_off']);
+  assert.deepStrictEqual(st(mk(), mk({ from: '2099-12-31' }), tue(10, 30)), ['switch.turn_off']);
+  assert.deepStrictEqual(st(mk(), mk(skip), tue(9, 0)), []); // not running
+  assert.deepStrictEqual(st(mk(), mk(skip), tue(11, 0)), []);
+  assert.deepStrictEqual(st(mk(), mk(), tue(10, 30)), []); // not skipped
+  assert.deepStrictEqual(st(mk(skip), mk(skip), tue(10, 30)), []); // was skipped before
+  assert.deepStrictEqual(st(mk({}, { pause: '2027-01-05' }), mk(skip), tue(10, 30)), []); // plan was paused
+  assert.deepStrictEqual(st(null, mk(skip), tue(10, 30)), []);
+  const own = { custom: { start: [on('switch.y')], end: [off('switch.y')] } };
+  assert.strictEqual(M.stoppedActions(mk(own), mk(Object.assign({}, skip, own)), tue(10, 30))[0].entity_id, 'switch.y');
+});
+
 const f = process.argv[2];
 if (f && fs.existsSync(f)) {
   const items = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
