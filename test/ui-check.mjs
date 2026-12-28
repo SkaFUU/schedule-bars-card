@@ -85,8 +85,14 @@ await send('Page.enable');
 await send('Runtime.enable');
 
 async function open(query) {
+  try { await evalJs('window.__oldPage = true'); } catch {}
   await send('Page.navigate', { url: `${base}/test/preview.html?${query}` });
-  await sleep(800);
+  await sleep(300);
+  for (let i = 0; i < 50; i++) {
+    try { if (await evalJs(`!window.__oldPage && document.readyState === 'complete' && !!document.querySelector('schedule-bars-card')?.shadowRoot?.querySelector('ha-card, .plan, .empty')`)) break; } catch {}
+    await sleep(100);
+  }
+  await sleep(300);
   await evalJs('window.confirm = () => true; window.alert = () => {};');
 }
 
@@ -318,7 +324,7 @@ try {
     el.remove();
     return { names: f.schema.map(s => s.name), label: f.computeLabel({ name: 'entities' }), out: first, keep };
   })()`);
-  check('config editor schema', JSON.stringify(ce.names) === '["title","entities","domains","tags",""]', ce.names);
+  check('config editor schema', JSON.stringify(ce.names) === '["title","view","plan","entities","domains","tags",""]', ce.names);
   check('config editor labels', /^Nur diese/.test(ce.label), ce.label);
   check('config editor emits clean config', JSON.stringify(ce.out) === JSON.stringify({ type: 'custom:schedule-bars-card', title: 'Rollos', entities: ['switch.garden_pump'], domains: ['cover'], snap: 30 }), ce.out);
 
@@ -352,6 +358,83 @@ try {
   const hb = await evalJs(`[...(${ED}).querySelectorAll('.col .bar span')].map(s => s.textContent)`);
   check('touch: hold+drag creates a range, no scroll', (await barsN()) === 2 && hb.some((x) => x.startsWith('10:30')) && top2 === top1, [hb, top1, top2]);
   await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+
+  // compact view for one plan + skip menu
+  await viewport(520, 900);
+  await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await open('lang=de&view=compact&plan=sbc-demo2&skip=1');
+  const cp = await evalJs(`[...${CARD}.querySelectorAll('.plan')].map(p => [p.querySelector('.pn').textContent, [...p.querySelectorAll('.tl')].map(x=>x.textContent).join('/'), !!p.querySelector('.ic'), !!p.querySelector('.tg')])`);
+  check('compact: only Garden, one "Heute" row, skip + toggle', JSON.stringify(cp) === '[["Garden","Heute",true,true]]', cp);
+  await evalJs(`${CARD}.querySelector('.ic').click()`);
+  await sleep(100);
+  check('skip menu opens (not the editor)', (await evalJs(`!!${CARD}.querySelector('.skm')`)) && !(await evalJs(`!!${ED}`)));
+  await shot('10-compact-skip-menu');
+  await evalJs(`window.__calls.length = 0; ${CARD}.querySelector('.skm button[data-sa="today"]').click()`);
+  await sleep(600);
+  const tmr = await evalJs(`(() => { const d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); })()`);
+  let sc = (await evalJs('window.__calls')).filter((c) => c.service === 'edit');
+  check('skip today: start_date = tomorrow', sc.length === 1 && sc[0].data.start_date === tmr, sc.map((c) => c.data.start_date));
+  const pst = await evalJs(`[${CARD}.querySelector('.ps').textContent, !!${CARD}.querySelector('.ic.on')]`);
+  check('status shows skipped until tomorrow', pst[0].includes('ausgesetzt') && pst[0].includes('morgen') && pst[1], pst);
+  await shot('11-compact-skipped');
+  await evalJs(`${CARD}.querySelector('.ic').click()`);
+  await sleep(100);
+  await evalJs(`window.__calls.length = 0; ${CARD}.querySelector('.skm button[data-sa="resume"]').click()`);
+  await sleep(600);
+  sc = (await evalJs('window.__calls')).filter((c) => c.service === 'edit');
+  check('resume: start_date cleared', sc.length === 1 && sc[0].data.start_date === null, sc.map((c) => c.data.start_date));
+  await open('lang=de&view=compact&notoggle=1');
+  check('compact all plans, no toggles', (await evalJs(`${CARD}.querySelectorAll('.plan.cp').length`)) === 4 && (await evalJs(`${CARD}.querySelectorAll('.tg').length`)) === 0);
+  await shot('12-compact-all');
+
+  // bar: skip once / off in the editor
+  await open('lang=de&skip=1');
+  await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Garden').querySelector('.pn').click()`);
+  await sleep(300);
+  col = await rectOf(ED, '.col[data-col="0"]');
+  await click(col.x + col.w / 2, colY(col, 20 * 60 + 20));
+  check('bar panel shows active/skip/off', (await evalJs(`${ED}.querySelectorAll('#pskip button').length`)) === 3);
+  await evalJs(`${ED}.querySelector('#pskip button[data-x="once"]').click()`);
+  let gb = await evalJs('window.__card._editor.plan.days.map(d => d[1].from)');
+  check('skip once sets a date on all days of the column', gb.every((x) => x && x === gb[0] && x >= tmr), gb);
+  check('skipped bar shown grey + note', await evalJs(`!!${ED}.querySelector('.bar.skipd') && ${ED}.querySelector('.note2').textContent.includes('wieder ab')`));
+  await shot('13-editor-bar-skipped');
+  await evalJs(`${ED}.querySelector('#pskip button[data-x="off"]').click()`);
+  gb = await evalJs('window.__card._editor.plan.days[0][1].from');
+  check('bar off = 2099-12-31', gb === '2099-12-31', gb);
+  await evalJs(`window.__calls.length = 0; ${ED}.getElementById('save').click()`);
+  await sleep(600);
+  sc = await evalJs('window.__calls');
+  const sa = sc.find((c) => c.service === 'add');
+  check('save: bar goes into own schedule (tag sbc_bar, start 2099)', sc.some((c) => c.service === 'edit') && sa && sa.data.tags.includes('sbc_bar') && sa.data.start_date === '2099-12-31', sc.map((c) => [c.service, c.data.start_date, c.data.tags]));
+  const gst = await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Garden').querySelectorAll('.b.skipd').length`);
+  check('overview: Garden still one plan, off bar grey', (await evalJs(`${CARD}.querySelectorAll('.plan').length`)) === 4 && gst === 1, gst);
+
+  // new plan on a single-device card: device prefilled
+  await open('lang=de&entities=switch.garden_pump');
+  await evalJs(`${CARD}.getElementById('new').click()`);
+  await sleep(300);
+  const pre = await evalJs('window.__card._editor.plan.devices.map(d => d.entity)');
+  check('new plan: card device prefilled', JSON.stringify(pre) === '["switch.garden_pump"]', pre);
+  await evalJs(`${ED}.getElementById('cancel').click()`);
+
+  // config editor: plan choice lists existing plans
+  const po = await evalJs(`(async () => {
+    const el = customElements.get('schedule-bars-card').getConfigElement();
+    document.body.appendChild(el);
+    el.setConfig({ type: 'custom:schedule-bars-card' });
+    el.hass = window.__card._hass;
+    await new Promise(r => setTimeout(r, 200));
+    const f = el.querySelector('ha-form');
+    let out = null;
+    el.addEventListener('config-changed', (e) => { out = e.detail.config; });
+    f.dispatchEvent(new CustomEvent('value-changed', { detail: { value: Object.assign({}, f.data, { view: 'compact', plan: 'sbc-demo2', allow_skip: true, show_toggle: false }) } }));
+    const opts = f.schema.find(s => s.name === 'plan').selector.select.options.map(o => o.label);
+    el.remove();
+    return { opts, out };
+  })()`);
+  check('config editor: plan options', JSON.stringify(po.opts) === '["Alle Pläne","Coffee","Evening light","Garden","Kitchen blind"]', po.opts);
+  check('config editor: compact config', JSON.stringify(po.out) === JSON.stringify({ type: 'custom:schedule-bars-card', view: 'compact', plan: 'sbc-demo2', allow_skip: true, show_toggle: false }), po.out);
 
   // English
   await viewport(520, 900);

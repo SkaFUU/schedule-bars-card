@@ -7,9 +7,15 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.3.5';
+  const VERSION = '0.4.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
+  // schedules holding single bars with an own start date (skipped once / switched off)
+  const BAR_TAG = 'sbc_bar';
+  const OFF_DATE = '2099-12-31';
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const todayStr = () => ymd(new Date());
 
   // ------------------------------------------------------------------ i18n
   const I18N = {
@@ -44,6 +50,11 @@
       no_next: 'kein Termin',
       cfg_title: 'Titel', cfg_entities: 'Nur diese Entitäten (leer = alle)', cfg_domains: 'Nur diese Bereiche, z. B. alle Rollläden',
       cfg_tags: 'Tags: nur Pläne mit diesem Tag zeigen, neue Pläne bekommen ihn', cfg_snap: 'Raster beim Ziehen (Minuten)', cfg_show_add: 'Knopf „Neuer Plan“ anzeigen',
+      cfg_view: 'Ansicht', view_week: 'Woche', view_compact: 'Kompakt (nur heute)', cfg_plan: 'Nur diesen Plan zeigen',
+      cfg_allow_skip: 'Aussetzen erlauben', cfg_show_toggle: 'Ein/Aus-Schalter anzeigen', all_plans: 'Alle Pläne',
+      skip: 'Aussetzen', skip_today: 'Heute aussetzen', back_on: 'Wieder ab', resume: 'Fortsetzen',
+      paused_until: 'ausgesetzt · wieder ab {d}', today_l: 'Heute',
+      bar_active: 'Aktiv', bar_once: 'Einmal aussetzen', bar_off: 'Aus', bar_back: 'Ausgesetzt, wieder ab {d}',
     },
     en: {
       days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -76,6 +87,11 @@
       no_next: 'nothing scheduled',
       cfg_title: 'Title', cfg_entities: 'Only these entities (empty = all)', cfg_domains: 'Only these domains, e.g. all covers',
       cfg_tags: 'Tags: only show plans with this tag, new plans get it', cfg_snap: 'Snap when dragging (minutes)', cfg_show_add: 'Show “New plan” button',
+      cfg_view: 'View', view_week: 'Week', view_compact: 'Compact (today only)', cfg_plan: 'Only show this plan',
+      cfg_allow_skip: 'Allow skipping', cfg_show_toggle: 'Show on/off switch', all_plans: 'All plans',
+      skip: 'Skip', skip_today: 'Skip today', back_on: 'Back on', resume: 'Resume',
+      paused_until: 'skipped · back on {d}', today_l: 'Today',
+      bar_active: 'Active', bar_once: 'Skip once', bar_off: 'Off', bar_back: 'Skipped, back on {d}',
     },
   };
 
@@ -191,54 +207,73 @@
     return [...s].map((d) => DAYS.indexOf(d)).sort((a, b) => a - b);
   };
 
-  function planFromItems(group) {
+  function planFromItems(group, today) {
+    today = today || todayStr();
     const plan = {
       key: group.key, tag: group.tag,
       name: (group.items.find((i) => i.name) || {}).name || '',
       schedules: group.items.map((i) => ({ id: i.schedule_id, entity_id: i.entity_id, enabled: i.enabled, tags: i.tags || [], item: i })),
-      days: DAYS.map(() => []), devices: [], readonly: null,
+      days: DAYS.map(() => []), devices: [], readonly: null, pause: null,
     };
-    const dayEnds = DAYS.map(() => new Map());
-    const claimed = DAYS.map(() => false);
-
+    const isBar = (it) => (it.tags || []).includes(BAR_TAG);
+    // whole plan paused: start date of the normal schedules lies in the future
     for (const it of group.items) {
-      const slots = it.timeslots || [];
-      const legacy = !group.tag && slots.length > 0 && slots.every((s) => s.stop);
-      const bars = [];
-      const ends = [];
-      for (const s of slots) {
-        if (s.conditions && s.conditions.length) plan.readonly = 'ro_cond';
-        const a = t2m(s.start);
-        const b = s.stop ? t2m(s.stop) : null;
-        if (a == null || (s.stop && b == null)) { plan.readonly = 'ro_time'; continue; }
-        const acts = s.actions || [];
-        if (s.stop && !(legacy && isOffLike(acts))) {
-          let e = b;
-          if (e === 0) e = 1440;
-          if (e <= a) { plan.readonly = 'ro_time'; continue; }
-          bars.push(e - a === 1 ? { s: a, e, pt: true, start: acts } : { s: a, e, start: acts });
-        } else {
-          ends.push({ m: a, acts });
-        }
-      }
-      for (const d of expandDays(it.weekdays)) {
-        if (claimed[d]) plan.readonly = 'ro_overlap';
-        claimed[d] = true;
-        plan.days[d] = bars.map((x) => Object.assign({ s: x.s, e: x.e, start: x.start }, x.pt ? { pt: true } : {}));
-        for (const en of ends) dayEnds[d].set(en.m, en.acts);
-      }
+      if (!isBar(it) && it.start_date && it.start_date > today && (!plan.pause || it.start_date > plan.pause)) plan.pause = it.start_date;
+    }
+    const floor = plan.pause || today;
+    // categories: '' = normal bars, otherwise bars with an own (later) start date
+    const cats = new Map();
+    for (const it of group.items) {
+      const from = isBar(it) && it.start_date && it.start_date > floor ? it.start_date : '';
+      if (!cats.has(from)) cats.set(from, []);
+      cats.get(from).push(it);
     }
 
-    // attach end actions (null = adjacent to next bar, inherits plan default)
+    for (const [from, items] of cats) {
+      const days = DAYS.map(() => []);
+      const dayEnds = DAYS.map(() => new Map());
+      for (const it of items) {
+        const slots = it.timeslots || [];
+        const legacy = !group.tag && slots.length > 0 && slots.every((s) => s.stop);
+        const bars = [];
+        const ends = [];
+        for (const s of slots) {
+          if (s.conditions && s.conditions.length) plan.readonly = 'ro_cond';
+          const a = t2m(s.start);
+          const b = s.stop ? t2m(s.stop) : null;
+          if (a == null || (s.stop && b == null)) { plan.readonly = 'ro_time'; continue; }
+          const acts = s.actions || [];
+          if (s.stop && !(legacy && isOffLike(acts))) {
+            let e = b;
+            if (e === 0) e = 1440;
+            if (e <= a) { plan.readonly = 'ro_time'; continue; }
+            bars.push(e - a === 1 ? { s: a, e, pt: true, start: acts } : { s: a, e, start: acts });
+          } else {
+            ends.push({ m: a, acts });
+          }
+        }
+        for (const d of expandDays(it.weekdays)) {
+          for (const x of bars) days[d].push(Object.assign({ s: x.s, e: x.e, start: x.start }, x.pt ? { pt: true } : {}));
+          for (const en of ends) dayEnds[d].set(en.m, en.acts);
+        }
+      }
+      // attach end actions (null = adjacent to next bar, inherits plan default)
+      for (let d = 0; d < 7; d++) {
+        const bars = days[d].sort((x, y) => x.s - y.s);
+        bars.forEach((bar, i) => {
+          if (bars[i - 1] && bars[i - 1].e > bar.s) plan.readonly = 'ro_overlap';
+          if (bar.pt) { bar.end = null; return; }
+          const nd = (d + 1) % 7;
+          const found = bar.e < 1440 ? dayEnds[d].get(bar.e) : dayEnds[nd].get(0);
+          const adjacent = bar.e < 1440 ? !!(bars[i + 1] && bars[i + 1].s === bar.e) : !!(days[nd][0] && days[nd].some((x) => x.s === 0));
+          bar.end = found || (adjacent ? null : []);
+        });
+      }
+      for (let d = 0; d < 7; d++) for (const bar of days[d]) plan.days[d].push(from ? Object.assign(bar, { from }) : bar);
+    }
     for (let d = 0; d < 7; d++) {
       const bars = plan.days[d].sort((x, y) => x.s - y.s);
-      bars.forEach((bar, i) => {
-        if (bar.pt) { bar.end = null; return; }
-        const nd = (d + 1) % 7;
-        const found = bar.e < 1440 ? dayEnds[d].get(bar.e) : dayEnds[nd].get(0);
-        const adjacent = bar.e < 1440 ? !!(bars[i + 1] && bars[i + 1].s === bar.e) : !!(plan.days[nd][0] && plan.days[nd].some((x) => x.s === 0));
-        bar.end = found || (adjacent ? null : []);
-      });
+      bars.forEach((bar, i) => { if (bars[i - 1] && bars[i - 1].e > bar.s) plan.readonly = 'ro_overlap'; });
     }
 
     // plan-wide default actions = most common start / end action lists
@@ -278,7 +313,7 @@
     return plan;
   }
 
-  function buildPlans(items) {
+  function buildPlans(items, today) {
     const groups = new Map();
     for (const it of items || []) {
       const tag = (it.tags || []).find((t) => t.startsWith(TAG_PREFIX)) || null;
@@ -286,10 +321,10 @@
       if (!groups.has(key)) groups.set(key, { key, tag, items: [] });
       groups.get(key).items.push(it);
     }
-    return [...groups.values()].map(planFromItems);
+    return [...groups.values()].map((g) => planFromItems(g, today));
   }
 
-  const dayKey = (bars) => JSON.stringify(bars.map((b) => [b.s, b.e, b.pt ? 1 : 0, b.custom ? canonList(b.custom.start) + canonList(b.custom.end) : '']));
+  const dayKey = (bars) => JSON.stringify(bars.map((b) => [b.s, b.e, b.pt ? 1 : 0, b.custom ? canonList(b.custom.start) + canonList(b.custom.end) : '', b.from || '']));
 
   function detectMode(days) {
     const k = days.map(dayKey);
@@ -303,16 +338,36 @@
     single: [[0], [1], [2], [3], [4], [5], [6]],
   };
 
-  /** plan -> [{weekdays, timeslots}] for scheduler.add / scheduler.edit */
+  /** plan -> [{weekdays, timeslots, start_date?, bar?}] for scheduler.add / scheduler.edit */
   function planToSchedules(plan) {
+    // normal bars first, then one category per own start date (skipped / switched off bars)
+    const cats = new Map([['', DAYS.map(() => [])]]);
+    plan.days.forEach((bars, d) => bars.forEach((b) => {
+      const k = b.from || '';
+      if (!cats.has(k)) cats.set(k, DAYS.map(() => []));
+      cats.get(k)[d].push(b);
+    }));
+    const out = [];
+    for (const k of ['', ...[...cats.keys()].filter(Boolean).sort()]) {
+      const sd = k ? (plan.pause && plan.pause > k ? plan.pause : k) : plan.pause;
+      for (const g of daysToSchedules(plan, cats.get(k))) {
+        if (sd) g.start_date = sd;
+        if (k) g.bar = true;
+        out.push(g);
+      }
+    }
+    return out;
+  }
+
+  function daysToSchedules(plan, days) {
     const startA = plan.devices.filter((d) => d.start).map((d) => encode(d.entity, d.start)).filter(Boolean);
     const endA = plan.devices.filter((d) => d.end).map((d) => encode(d.entity, d.end)).filter(Boolean);
     const sOf = (b) => (b.custom ? b.custom.start : startA);
     const eOf = (b) => (b.custom && b.custom.end ? b.custom.end : endA);
 
-    const perDay = plan.days.map((barsIn, d) => {
+    const perDay = days.map((barsIn, d) => {
       const bars = [...barsIn].sort((x, y) => x.s - y.s);
-      const prev = plan.days[(d + 6) % 7];
+      const prev = days[(d + 6) % 7];
       const prevLast = prev.reduce((m, b) => (!m || b.e > m.e ? b : m), null);
       const slots = [];
       if (prevLast && !prevLast.pt && prevLast.e === 1440 && !(bars[0] && bars[0].s === 0)) {
@@ -379,6 +434,15 @@
     .tk .b { position:absolute; top:0; bottom:0; background: var(--sbc-bar-color, var(--primary-color)); border-radius: 7px; }
     .tk .b.c { background: repeating-linear-gradient(45deg, var(--sbc-bar-color, var(--primary-color)) 0 5px, color-mix(in srgb, var(--sbc-bar-color, var(--primary-color)) 70%, white) 5px 10px); }
     .tk .b.p { width: 8px !important; margin-left: -4px; border-radius: 50%; top: 3px; bottom: 3px; }
+    .plan.cp .tk { height: 18px; border-radius: 9px; }
+    .tk .b.skipd { opacity: .3; filter: grayscale(1); }
+    .ic { flex:none; width:32px; height:32px; border-radius:50%; border:1px solid var(--divider-color); background:transparent;
+      color: var(--secondary-text-color); cursor:pointer; font-size: 14px; line-height: 1; padding: 0; }
+    .ic.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
+    .skm { display:flex; flex-wrap:wrap; align-items:center; gap: 6px 10px; margin: 0 0 6px; padding: 8px 10px; border-radius: 10px;
+      background: color-mix(in srgb, var(--primary-color) 8%, transparent); font-size: .9em; cursor: default; }
+    .skm label { display:flex; align-items:center; gap:6px; color: var(--secondary-text-color); }
+    .skm input { font: inherit; color: var(--primary-text-color); background: transparent; border: 1px solid var(--divider-color); border-radius: 8px; padding: 4px 6px; }
     .tk .now { position:absolute; top:-1px; bottom:-1px; width:2px; background: var(--error-color, #db4437); border-radius:1px; }
     .tg { position:relative; width:36px; height:20px; flex:none; }
     .tg input { opacity:0; width:100%; height:100%; margin:0; position:absolute; cursor:pointer; z-index:1; }
@@ -434,6 +498,8 @@
       background: var(--sbc-bar-color, var(--primary-color, #03a9f4)); color: var(--text-primary-color, #fff);
       box-shadow: 0 1px 3px rgba(0,0,0,.25); font-size: 11px; line-height: 1.2; padding: 2px 4px; }
     .col .bar.c { background: repeating-linear-gradient(45deg, var(--sbc-bar-color, var(--primary-color, #03a9f4)) 0 6px, color-mix(in srgb, var(--sbc-bar-color, var(--primary-color, #03a9f4)) 70%, white) 6px 12px); }
+    .col .bar.skipd { opacity: .45; filter: grayscale(1); }
+    .panel .note2 { font-size:.8em; color: var(--secondary-text-color, #727272); }
     .col .bar.sel { outline: 2px solid var(--primary-text-color, #000); outline-offset: 1px; }
     .col .bar::before, .col .bar::after { content:''; position:absolute; left:30%; right:30%; height:3px; border-radius:2px; background: rgba(255,255,255,.7); }
     .col .bar::before { top:2px; } .col .bar::after { bottom:2px; }
@@ -612,9 +678,10 @@
       const H = this.hourH();
       return this.colBars(ci).map((b, i) => {
         const sel = this.sel && this.sel.ci === ci && this.sel.bar === b;
-        if (b.pt) return `<div class="bar pt${b.custom ? ' c' : ''}${sel ? ' sel' : ''}" data-i="${i}" style="top:${(b.s / 60) * H - 9}px"><span>${fmt(b.s)}</span></div>`;
+        const cls = `${b.custom ? ' c' : ''}${b.from ? ' skipd' : ''}${sel ? ' sel' : ''}`;
+        if (b.pt) return `<div class="bar pt${cls}" data-i="${i}" style="top:${(b.s / 60) * H - 9}px"><span>${fmt(b.s)}</span></div>`;
         const h = ((b.e - b.s) / 60) * H;
-        return `<div class="bar${b.custom ? ' c' : ''}${sel ? ' sel' : ''}" data-i="${i}" style="top:${(b.s / 60) * H}px;height:${h}px">${h >= 16 ? `<span>${fmt(b.s)}–${fmt(b.e)}</span>` : ''}</div>`;
+        return `<div class="bar${cls}" data-i="${i}" style="top:${(b.s / 60) * H}px;height:${h}px">${h >= 16 ? `<span>${fmt(b.s)}–${fmt(b.e)}</span>` : ''}</div>`;
       }).join('');
     }
 
@@ -761,6 +828,8 @@
                <label>${t('to')} <input type="time" id="pe" step="300" value="${b.e >= 1440 ? '00:00' : fmt(b.e)}"></label>`}
           <button class="b d" id="pdel">${t('delete_bar')}</button>
           ${this.mode !== 'daily' ? `<button class="b" id="pcopy">${t('copy_day')}</button>` : ''}
+          ${this.card._config.allow_skip || b.from ? `<div class="seg sm" id="pskip">${[['on', 'bar_active'], ['once', 'bar_once'], ['off', 'bar_off']].map(([x, k]) => `<button data-x="${x}" class="${(!b.from ? 'on' : b.from >= OFF_DATE ? 'off' : 'once') === x ? 'on' : ''}">${t(k)}</button>`).join('')}</div>
+            ${b.from && b.from < OFF_DATE ? `<span class="note2">${esc(this.t('bar_back', { d: this.card.fmtDate(b.from) }))}</span>` : ''}` : ''}
           <label class="own"><input type="checkbox" id="pown" ${b.custom ? 'checked' : ''}> ${t('own_actions')}</label>
           ${b.custom ? `<div class="note">${t('own_hint')}</div>
             <div class="devs${b.pt ? ' np' : ''}" id="pdevs">${rowHtml}</div>
@@ -795,6 +864,15 @@
           b.e = ne;
         }
         this.showErr(null);
+        this.commitCol(s.ci);
+        this.renderGrid();
+        this.renderPanel();
+      };
+      if ($('pskip')) $('pskip').onclick = (e) => {
+        const x = e.target.closest('button') && e.target.closest('button').dataset.x;
+        if (!x) return;
+        if (x === 'on') delete b.from;
+        else b.from = x === 'off' ? OFF_DATE : this.nextFrom(this.groups()[s.ci], b);
         this.commitCol(s.ci);
         this.renderGrid();
         this.renderPanel();
@@ -851,6 +929,17 @@
         this.renderGrid();
         this.renderPanel();
       };
+    }
+
+    /** start date that skips the next run of a bar on the given weekdays */
+    nextFrom(g, b) {
+      const now = new Date();
+      const nowM = now.getHours() * 60 + now.getMinutes();
+      for (let k = 0; k <= 7; k++) {
+        const dt = addDays(now, k);
+        if (g.includes((dt.getDay() + 6) % 7) && (k > 0 || b.s > nowM)) return ymd(addDays(dt, 1));
+      }
+      return ymd(addDays(now, 1));
     }
 
     /** custom action lists of a bar -> editable rows {entity, start, end} */
@@ -1041,13 +1130,23 @@
     static getConfigElement() { return document.createElement('schedule-bars-card-editor'); }
 
     setConfig(config) {
-      this._config = Object.assign({ snap: 15, show_add: true }, config || {});
+      this._config = Object.assign({ snap: 15, show_add: true, show_toggle: true, view: 'week' }, config || {});
       if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
       if (this._hass) this._render();
     }
 
+    lang() { return String((this._config && this._config.language) || (this._hass && ((this._hass.locale && this._hass.locale.language) || this._hass.language)) || 'en').slice(0, 2); }
+
+    /** 'YYYY-MM-DD' -> 'morgen' / 'Di 30.12.' */
+    fmtDate(s) {
+      const [y, m, d] = String(s).split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      if (ymd(dt) === ymd(addDays(new Date(), 1))) return this.t('tomorrow');
+      try { return dt.toLocaleDateString(this.lang(), { weekday: 'short', day: 'numeric', month: 'numeric' }); } catch (e) { return s; }
+    }
+
     t(k, vars) {
-      const lang = String((this._config && this._config.language) || (this._hass && ((this._hass.locale && this._hass.locale.language) || this._hass.language)) || 'en').slice(0, 2);
+      const lang = this.lang();
       const dict = I18N[lang] || I18N.en;
       let s = dict[k] != null ? dict[k] : I18N.en[k] != null ? I18N.en[k] : k;
       if (vars && typeof s === 'string') for (const [n, v] of Object.entries(vars)) s = s.replace(`{${n}}`, v);
@@ -1059,7 +1158,9 @@
       this._hass = h;
       if (first) { this._load(); this._subscribe(); return; }
       const sig = this._sig();
-      if (sig !== this._lastSig) this._render();
+      // do not rebuild while a date is being picked in the skip menu
+      const busy = this._skipOpen && this.shadowRoot && this.shadowRoot.activeElement && this.shadowRoot.activeElement.tagName === 'INPUT';
+      if (sig !== this._lastSig && !busy) this._render();
     }
 
     connectedCallback() { if (this._hass && !this._unsub) this._subscribe(); }
@@ -1097,6 +1198,7 @@
       const f = filterPatterns(this._config);
       const tags = asList(this._config.tags);
       let plans = this._plans || [];
+      if (this._config.plan) return plans.filter((p) => p.tag === this._config.plan);
       if (tags.length) plans = plans.filter((p) => p.schedules.some((s) => (s.tags || []).some((x) => tags.includes(x))));
       if (f.length) {
         plans = plans.filter((p) => p.devices.some((d) => d.entity && matchEnt(f, d.entity)) ||
@@ -1124,6 +1226,7 @@
         const st = this._hass.states[s.entity_id];
         if (st && st.state !== 'on') continue;
         const it = s.item;
+        if (it && it.start_date && it.start_date >= OFF_DATE) continue;
         if (!it || !it.next_entries || !it.next_entries.length || !it.timestamps) continue;
         const idx = it.next_entries[0];
         const ts = new Date(it.timestamps[idx]);
@@ -1158,24 +1261,34 @@
       else if (!this._plans) body = `<div class="msg">${t('loading')}</div>`;
       else {
         const plans = this._filtered();
+        const compact = this._config.view === 'compact';
+        const c = this._config;
+        const todayS = todayStr();
         body = plans.length ? plans.map((p) => {
           const mode = detectMode(p.days);
           const en = this._enabled(p);
-          const rows = GROUPS[mode].map((g) => {
-            const label = g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]];
-            const bars = p.days[g[0]].map((b) => `<div class="b${b.custom ? ' c' : ''}${b.pt ? ' p' : ''}" style="left:${(b.s / 1440) * 100}%;width:${((b.e - b.s) / 1440) * 100}%"></div>`).join('');
-            const nowL = g.includes(today) ? `<div class="now" style="left:${nowPct}%"></div>` : '';
-            return `<div class="tr"><span class="tl">${esc(label)}</span><div class="tk">${bars}${nowL}</div></div>`;
-          }).join('');
+          const paused = !!(p.pause && p.pause > todayS);
+          const track = (label, bars, isToday) => `<div class="tr"><span class="tl">${esc(label)}</span><div class="tk">${bars.map((b) => `<div class="b${b.custom ? ' c' : ''}${b.pt ? ' p' : ''}${b.from ? ' skipd' : ''}" style="left:${(b.s / 1440) * 100}%;width:${((b.e - b.s) / 1440) * 100}%"></div>`).join('')}${isToday ? `<div class="now" style="left:${nowPct}%"></div>` : ''}</div></div>`;
+          const rows = compact
+            ? track(this.t('today_l'), p.days[today], true)
+            : GROUPS[mode].map((g) => track(g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]], p.days[g[0]], g.includes(today))).join('');
           const devs = p.devices.filter((d) => d.entity).length;
           const status = p.readonly
             ? `<span class="ro">⚠ ${esc(this.t(p.readonly))}</span>`
-            : en ? `${esc(this._next(p))}` : t('paused');
-          return `<div class="plan${en ? '' : ' off'}" data-k="${esc(p.key)}">
+            : !en ? t('paused') : paused ? esc(this.t('paused_until', { d: this.fmtDate(p.pause) })) : `${esc(this._next(p))}`;
+          const canSkip = c.allow_skip && !p.readonly && en;
+          const menu = canSkip && this._skipOpen === p.key ? `<div class="skm">
+              <button class="btn" data-sa="today">${t('skip_today')}</button>
+              <label>${t('back_on')} <input type="date" data-sa="until" min="${ymd(addDays(now, 1))}" value="${esc(p.pause || '')}"></label>
+              ${paused ? `<button class="btn" data-sa="resume">${t('resume')}</button>` : ''}
+            </div>` : '';
+          return `<div class="plan${en && !paused ? '' : ' off'}${compact ? ' cp' : ''}" data-k="${esc(p.key)}">
               <div class="ph">
                 <div class="pt"><div class="pn">${esc(this._planName(p))}</div><div class="ps">${p.name && devs ? esc(p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity)).join(', ')) + ' · ' : ''}${status}</div></div>
-                <label class="tg" title="${en ? 'on' : 'off'}"><input type="checkbox" data-tg="${esc(p.key)}" ${en ? 'checked' : ''}><span></span></label>
+                ${canSkip ? `<button class="ic${paused ? ' on' : ''}" data-sk="${esc(p.key)}" title="${t('skip')}" aria-label="${t('skip')}">⏸</button>` : ''}
+                ${c.show_toggle !== false ? `<label class="tg" title="${en ? 'on' : 'off'}"><input type="checkbox" data-tg="${esc(p.key)}" ${en ? 'checked' : ''}><span></span></label>` : ''}
               </div>
+              ${menu}
               ${rows}
             </div>`;
         }).join('') : `<div class="msg">${t('no_plans')}</div>`;
@@ -1195,9 +1308,22 @@
         cb.onclick = (e) => e.stopPropagation();
         cb.onchange = () => this._toggle(cb.dataset.tg, cb.checked);
       });
+      root.querySelectorAll('[data-sk]').forEach((b) => {
+        b.onclick = (e) => { e.stopPropagation(); this._skipOpen = this._skipOpen === b.dataset.sk ? null : b.dataset.sk; this._render(); };
+      });
+      root.querySelectorAll('.skm').forEach((m) => {
+        const key = m.closest('.plan').dataset.k;
+        m.onclick = (e) => {
+          e.stopPropagation();
+          const a = e.target.closest('button[data-sa]');
+          if (a) this._pause(key, a.dataset.sa === 'today' ? ymd(addDays(new Date(), 1)) : null);
+        };
+        const inp = m.querySelector('input[data-sa]');
+        inp.onchange = () => { if (inp.value && inp.value > todayStr()) this._pause(key, inp.value); };
+      });
       root.querySelectorAll('.plan').forEach((el) => {
         el.onclick = (e) => {
-          if (e.target.closest('.tg')) return;
+          if (e.target.closest('.tg') || e.target.closest('.skm') || e.target.closest('.ic')) return;
           const p = (this._plans || []).find((x) => x.key === el.dataset.k);
           if (p) this.openEditor(p);
         };
@@ -1210,6 +1336,19 @@
       await this._hass.callService('switch', on ? 'turn_on' : 'turn_off', { entity_id: p.schedules.map((s) => s.entity_id) });
     }
 
+    /** pause a whole plan until a date (scheduler start_date), null = resume */
+    async _pause(key, date) {
+      const p = (this._plans || []).find((x) => x.key === key);
+      if (!p || p.readonly) return;
+      this._skipOpen = null;
+      try {
+        await this.savePlan(Object.assign({}, p, { pause: date }));
+      } catch (e) {
+        window.alert((e && (e.message || e.code)) || String(e));
+        this._render();
+      }
+    }
+
     openEditor(plan) {
       if (this._editor) return;
       if (plan && plan.readonly) {
@@ -1217,7 +1356,10 @@
         return;
       }
       const isNew = !plan;
-      const p = plan || { key: null, tag: null, name: '', schedules: [], days: DAYS.map(() => []), devices: [], readonly: null };
+      // new plan: devices of the card config are already filled in (e.g. a card for one pump)
+      const pre = asList(this._config.entities).filter((e) => !e.includes('*') && this._hass.states[e]).slice(0, 5)
+        .map((e) => ({ entity: e, start: defaultSpec(e, 'start'), end: defaultSpec(e, 'end') }));
+      const p = plan || { key: null, tag: null, name: '', schedules: [], days: DAYS.map(() => []), devices: pre, readonly: null, pause: null };
       this._editor = new SbcEditor(this, p, isNew);
     }
 
@@ -1229,8 +1371,8 @@
       for (let i = 0; i < groups.length; i++) {
         const g = groups[i];
         const old = existing[i];
-        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX)), ...asList(this._config.tags), tag])];
-        const data = { name, tags, repeat_type: 'repeat', weekdays: g.weekdays, timeslots: g.timeslots };
+        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG), ...asList(this._config.tags), tag, ...(g.bar ? [BAR_TAG] : [])])];
+        const data = { name, tags, repeat_type: 'repeat', weekdays: g.weekdays, timeslots: g.timeslots, start_date: g.start_date || null };
         if (old) await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: old.entity_id }, data));
         else await this._hass.callService('scheduler', 'add', data);
       }
@@ -1262,20 +1404,41 @@
       this._config = Object.assign({}, config || {});
       this._render();
     }
-    set hass(h) { this._hass = h; this._render(); }
-    t(k) { return ScheduleBarsCard.prototype.t.call({ _config: this._config, _hass: this._hass }, k); }
+    set hass(h) {
+      const first = !this._hass;
+      this._hass = h;
+      if (first) this._loadPlans();
+      this._render();
+    }
+    t(k) { return ScheduleBarsCard.prototype.t.call(Object.assign(Object.create(ScheduleBarsCard.prototype), { _config: this._config, _hass: this._hass }), k); }
+
+    /** existing plans for the "only this plan" choice */
+    async _loadPlans() {
+      try {
+        const plans = buildPlans(await this._hass.callWS({ type: 'scheduler' })).filter((p) => p.tag);
+        const card = Object.assign(Object.create(ScheduleBarsCard.prototype), { _config: this._config, _hass: this._hass });
+        this._planOpts = plans.map((p) => ({ value: p.tag, label: card._planName(p) })).sort((a, b) => a.label.localeCompare(b.label));
+      } catch (e) { this._planOpts = []; }
+      this._render();
+    }
 
     _schema() {
       const domains = Object.keys(DOMAIN_ACTIONS).filter((d) => DOMAIN_LABELS[d]);
       const names = (this._hass && this._hass.localize) ? this._hass.localize : null;
+      const plans = [{ value: '', label: this.t('all_plans') }, ...(this._planOpts || [])];
+      if (this._config.plan && !plans.some((o) => o.value === this._config.plan)) plans.push({ value: this._config.plan, label: this._config.plan });
       return [
         { name: 'title', selector: { text: {} } },
+        { name: 'view', selector: { select: { mode: 'dropdown', options: ['week', 'compact'].map((v) => ({ value: v, label: this.t(`view_${v}`) })) } } },
+        { name: 'plan', selector: { select: { mode: 'dropdown', options: plans } } },
         { name: 'entities', selector: { entity: { multiple: true } } },
         { name: 'domains', selector: { select: { multiple: true, mode: 'dropdown', options: domains.map((d) => ({ value: d, label: (names && names(`component.${d}.title`)) || DOMAIN_LABELS[d] })) } } },
         { name: 'tags', selector: { text: { multiple: true } } },
         { type: 'grid', name: '', schema: [
           { name: 'snap', selector: { select: { mode: 'dropdown', options: [5, 10, 15, 30, 60].map((v) => ({ value: String(v), label: `${v}` })) } } },
           { name: 'show_add', selector: { boolean: {} } },
+          { name: 'allow_skip', selector: { boolean: {} } },
+          { name: 'show_toggle', selector: { boolean: {} } },
         ] },
       ];
     }
@@ -1298,7 +1461,11 @@
           if (v.snap != null) v.snap = Number(v.snap);
           if (v.snap === 15) delete v.snap;
           if (v.show_add !== false) delete v.show_add;
-          const order = ['type', 'title', 'entities', 'domains', 'tags', 'snap', 'show_add'];
+          if (v.show_toggle !== false) delete v.show_toggle;
+          if (v.allow_skip !== true) delete v.allow_skip;
+          if (v.view !== 'compact') delete v.view;
+          if (!v.plan) delete v.plan;
+          const order = ['type', 'title', 'view', 'plan', 'entities', 'domains', 'tags', 'snap', 'show_add', 'allow_skip', 'show_toggle'];
           const o = {};
           for (const k of order) if (k in v) o[k] = v[k];
           for (const k of Object.keys(v)) if (!(k in o)) o[k] = v[k];
@@ -1315,6 +1482,7 @@
       this._form.data = Object.assign({}, c, {
         entities: asList(c.entities), domains: asList(c.domains), tags: asList(c.tags),
         snap: String(c.snap || 15), show_add: c.show_add !== false,
+        view: c.view === 'compact' ? 'compact' : 'week', plan: c.plan || '', allow_skip: c.allow_skip === true, show_toggle: c.show_toggle !== false,
       });
     }
   }

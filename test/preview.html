@@ -93,6 +93,10 @@ async function main() {
   if (q.get('entities')) cfg.entities = q.get('entities').split(',');
   if (q.get('tags')) cfg.tags = q.get('tags').split(',');
   if (q.get('domains')) cfg.domains = q.get('domains').split(',');
+  if (q.get('view')) cfg.view = q.get('view');
+  if (q.get('plan')) cfg.plan = q.get('plan');
+  if (q.get('skip')) cfg.allow_skip = true;
+  if (q.get('notoggle')) cfg.show_toggle = false;
   card.setConfig(cfg);
   document.getElementById('wrap').appendChild(card);
   card.hass = hass;

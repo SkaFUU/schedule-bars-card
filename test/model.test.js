@@ -128,7 +128,37 @@ ok('points and per-bar actions', () => {
   assert.ok(q.days[0].every((b) => !b.custom));
 });
 
-// 8. real data from the user's HA (optional)
+// 8. skip once / bar off / plan paused (scheduler start_date)
+ok('skip, off and pause roundtrip', () => {
+  const T = '2026-12-28';
+  const plan = { devices: [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }], schedules: [], pause: null,
+    days: Array.from({ length: 7 }, () => [{ s: 360, e: 420 }, { s: 420, e: 480, from: '2026-12-30' }, { s: 1200, e: 1260, from: '2099-12-31' }]) };
+  const out = M.planToSchedules(plan);
+  assert.deepStrictEqual(J(out).map((g) => [g.start_date || null, !!g.bar, g.timeslots.map((s) => s.start + (s.stop ? '-' + s.stop : '')).join(',')]), [
+    [null, false, '06:00:00-07:00:00,07:00:00'],
+    ['2026-12-30', true, '07:00:00-08:00:00,08:00:00'],
+    ['2099-12-31', true, '20:00:00-21:00:00,21:00:00'],
+  ]);
+  const items = out.map((g, i) => Object.assign(item('k' + i, g.weekdays, g.timeslots, g.bar ? ['sbc-k', 'sbc_bar'] : ['sbc-k']), { start_date: g.start_date || null }));
+  const [p] = M.buildPlans(items, T);
+  assert.strictEqual(p.readonly, null);
+  assert.strictEqual(p.pause, null);
+  assert.deepStrictEqual(J(p.days[0]), [{ s: 360, e: 420 }, { s: 420, e: 480, from: '2026-12-30' }, { s: 1200, e: 1260, from: '2099-12-31' }]);
+  assert.deepStrictEqual(J(p.devices), [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }]);
+  // skip expired -> bar is normal again, merged on next save
+  const [q] = M.buildPlans(items, '2026-12-30');
+  assert.ok(!q.days[0][1].from && q.days[0][2].from === '2099-12-31');
+  assert.deepStrictEqual(J(M.planToSchedules(q)).map((g) => g.timeslots.length), [3, 2]);
+  // whole plan paused: all schedules get the start date, bar skip earlier than pause is dropped
+  const out2 = M.planToSchedules(Object.assign({}, plan, { pause: '2027-01-05' }));
+  assert.deepStrictEqual(J(out2).map((g) => g.start_date), ['2027-01-05', '2027-01-05', '2099-12-31']);
+  const items2 = out2.map((g, i) => Object.assign(item('m' + i, g.weekdays, g.timeslots, g.bar ? ['sbc-m', 'sbc_bar'] : ['sbc-m']), { start_date: g.start_date }));
+  const [r] = M.buildPlans(items2, T);
+  assert.strictEqual(r.pause, '2027-01-05');
+  assert.deepStrictEqual(J(r.days[0]).map((b) => b.from || ''), ['', '', '2099-12-31']);
+});
+
+// 9. real data from the user's HA (optional)
 const f = process.argv[2];
 if (f && fs.existsSync(f)) {
   const items = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));

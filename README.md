@@ -18,6 +18,8 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
 - **Point in time** instead of a range: e.g. “07:00 blind open, 12:30 blind to 30 %, 20:00 blind close”
 - **Own actions per bar**, overriding the plan's device table
 - Enable / pause a plan with one toggle, shows the next change
+- **Skip** (optional): skip a plan today or until a date, or skip a single bar once / turn it off
+- **Compact view**: only today's row, for one plan or a few devices – small cards next to other cards
 - Manual switching keeps working – the schedule only acts at the times you set
 - Works for non-admin users (the Scheduler Component services have no admin check)
 - Light and dark theme, mobile layout, German and English
@@ -55,9 +57,23 @@ All options can be set in the visual card editor.
 | `tags` | – | Only show plans with one of these tags; new plans from this card get the tags |
 | `snap` | `15` | Snap of the bars in minutes |
 | `show_add` | `true` | Show the “New plan” button |
+| `view` | `week` | `compact` = only today's row per plan |
+| `plan` | – | Only show this plan (its `sbc-…` tag, selectable in the card editor) |
+| `allow_skip` | `false` | Show skip buttons: per plan “Skip today / Back on (date) / Resume”, per bar “Active / Skip once / Off” |
+| `show_toggle` | `true` | Show the on/off toggle per plan |
 | `language` | HA language | `de` or `en` |
 
 Bar colour can be themed with `--sbc-bar-color`.
+
+Compact card for one plan, with skipping:
+
+```yaml
+type: custom:schedule-bars-card
+title: Garden pump
+view: compact
+plan: sbc-abc123
+allow_skip: true
+```
 
 Several cards on one dashboard, each with its own plans:
 
@@ -79,11 +95,13 @@ entities:
 
 Each plan is stored as one or more Scheduler Component schedules sharing a tag `sbc-…` (one schedule per group of days with the same bars). A bar becomes a time slot that runs the start actions; the end actions run in a separate slot at the end time. A point in time is stored as a 1‑minute slot.
 
+Skipping uses the `start_date` of the schedules: a skipped plan gets the date it starts again. A bar that is skipped once or turned off is stored in its own schedule (extra tag `sbc_bar`) with its own start date (`2099-12-31` = off). Once that date has passed, the card merges the bar back into the plan on the next save.
+
 Note: as in the Scheduler Component, actions run at the start (and end) times only. After a Home Assistant restart, or when a plan is enabled while a bar is active, the start actions of the active bar are run again.
 
 ## Deutsch
 
-Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
+Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Optional aussetzen (heute / bis Datum, einzelner Balken einmal oder dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
 
 ## Development
 
