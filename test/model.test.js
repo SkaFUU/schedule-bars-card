@@ -211,7 +211,68 @@ ok('hold: one-shot end actions stay start-only', () => {
   }
 });
 
-// 10. real data from the user's HA (optional)
+// 10. mini rules
+const rulePlan = (rule, extra) => Object.assign({ devices: devX(), schedules: [], days: week(() => []), rule: Object.assign({ sensor: 'sensor.t', on: '3', off: '5', from: null, to: null }, rule) }, extra);
+const ruleItems = (out) => out.map((g, i) => Object.assign(item('q' + i, g.weekdays, g.timeslots, ['sbc-q', g.role]), { start_date: g.start_date || null }));
+const cnd = (g) => { const c = (g.timeslots[0].conditions || [])[0]; return c ? c.match_type + ' ' + c.value : ''; };
+
+ok('rule: heating, all day', () => {
+  const out = M.planToSchedules(rulePlan());
+  const c = (match_type, value) => ({ conditions: [{ entity_id: 'sensor.t', attribute: 'state', match_type, value }], condition_type: 'and', track_conditions: true });
+  assert.deepStrictEqual(J(out), [
+    { weekdays: ['daily'], role: 'sbc_rule_off', timeslots: [Object.assign({ start: '00:00:00', stop: '00:00:00' }, c('above', '5'), { actions: [off('switch.x')] })] },
+    { weekdays: ['daily'], role: 'sbc_rule_on', timeslots: [Object.assign({ start: '00:00:00', stop: '00:00:00' }, c('below', '3'), { actions: [on('switch.x')] })] },
+  ]);
+  const [p] = M.buildPlans(ruleItems(out));
+  assert.strictEqual(p.readonly, null); assert.ok(!p.incomplete);
+  assert.deepStrictEqual(J(p.rule), { sensor: 'sensor.t', on: '3', off: '5', from: null, to: null });
+  assert.deepStrictEqual(J(p.devices), devX());
+  assert.deepStrictEqual(J(M.planToSchedules(p)), J(out));
+});
+
+ok('rule: cooling, negative and decimal values stay text', () => {
+  assert.deepStrictEqual(J(M.planToSchedules(rulePlan({ on: '26.5', off: '24' })).map(cnd)), ['below 24', 'above 26.5']);
+  assert.deepStrictEqual(J(M.planToSchedules(rulePlan({ on: '-5.0', off: '0' })).map(cnd)), ['above 0', 'below -5']);
+  const out = M.planToSchedules(rulePlan({ on: '26.5', off: '24' }));
+  assert.ok(out.every((g) => typeof g.timeslots[0].conditions[0].value === 'string'));
+  assert.deepStrictEqual(J(M.planToSchedules(M.buildPlans(ruleItems(out))[0])), J(out));
+});
+
+ok('rule: time window switches off at its end', () => {
+  for (const [from, to, a, b] of [[1320, 360, '22:00:00-06:00:00', '06:00:00-21:59:59'], [480, 1080, '08:00:00-18:00:00', '18:00:00-07:59:59'], [1200, 1440, '20:00:00-00:00:00', '00:00:00-19:59:59'], [0, 360, '00:00:00-06:00:00', '06:00:00-23:59:59']]) {
+    const out = M.planToSchedules(rulePlan({ from, to }));
+    assert.deepStrictEqual(J(out.map((g) => g.role + ' ' + slotStr(g))), ['sbc_rule_off ' + a, 'sbc_rule_end ' + b, 'sbc_rule_on ' + a]);
+    assert.deepStrictEqual(J(out[1].timeslots[0].actions), [off('switch.x')]);
+    const [p] = M.buildPlans(ruleItems(out));
+    assert.strictEqual(p.readonly, null); assert.ok(!p.incomplete);
+    assert.deepStrictEqual([p.rule.from, p.rule.to], [from, to]);
+    assert.deepStrictEqual(J(M.planToSchedules(p)), J(out));
+  }
+});
+
+ok('rule: pause, incomplete and foreign changes', () => {
+  const out = M.planToSchedules(rulePlan({ from: 480, to: 1080 }, { pause: '2027-01-05' }));
+  assert.ok(out.every((g) => g.start_date === '2027-01-05'));
+  const items = ruleItems(out);
+  assert.strictEqual(M.buildPlans(items, '2026-12-28')[0].pause, '2027-01-05');
+  assert.strictEqual(M.buildPlans(items, '2027-01-05')[0].pause, null);
+  for (let i = 0; i < 3; i++) assert.strictEqual(M.buildPlans(items.filter((_, k) => k !== i))[0].incomplete, true);
+  const x = J(items); x[2].timeslots[0].conditions[0].match_type = 'above';
+  assert.strictEqual(M.buildPlans(x)[0].readonly, 'ro_cond');
+});
+
+ok('rule: validation', () => {
+  const v = (r, e) => M.validatePlan(rulePlan(r, e));
+  assert.strictEqual(v(), null);
+  assert.strictEqual(v({ on: '0', off: '1' }), null);
+  assert.strictEqual(v({ sensor: '' }), 'err_rule_sensor');
+  for (const r of [{ on: '' }, { off: 'abc' }, { on: '5', off: '5.0' }]) assert.strictEqual(v(r), 'err_rule_values');
+  for (const r of [{ from: 60, to: 60 }, { from: 0, to: 1440 }, { from: 60 }]) assert.strictEqual(v(r), 'err_rule_time');
+  assert.strictEqual(v({}, { devices: [{ entity: 'switch.x', start: { type: 'on' }, end: null }] }), 'err_rule_devices');
+  assert.strictEqual(v({}, { devices: [...devX(), { entity: 'script.s', start: { type: 'run' }, end: null }] }), 'err_rule_oneshot');
+});
+
+// 11. real data from the user's HA (optional)
 const f = process.argv[2];
 if (f && fs.existsSync(f)) {
   const items = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));

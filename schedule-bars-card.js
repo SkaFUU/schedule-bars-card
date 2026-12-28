@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
   // schedules holding single bars with an own start date (skipped once / switched off)
@@ -17,6 +17,11 @@
   // catches up when a device was offline. Such a slot is recognized by its stop time ending with
   // :59 seconds (one second before the next bar). Plans with this tag use start-only slots instead.
   const NOHOLD_TAG = 'sbc_nohold';
+  // Mini rules (sensor thresholds) consist of one schedule per role, marked with these tags
+  const RULE_ON = 'sbc_rule_on';
+  const RULE_OFF = 'sbc_rule_off';
+  const RULE_END = 'sbc_rule_end';
+  const RULE_TAGS = [RULE_OFF, RULE_END, RULE_ON];
   const isHold = (slot) => /^\d{1,2}:\d{2}:59$/.test(String((slot && slot.stop) || ''));
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
@@ -62,6 +67,18 @@
       bar_active: 'Aktiv', bar_once: 'Einmal aussetzen', bar_off: 'Aus', bar_back: 'Ausgesetzt, wieder ab {d}',
       hold: 'Verpasstes Ausschalten nachholen',
       hold_hint: 'War ein Gerät beim Ende nicht erreichbar, wird die Aktion nachgeholt, sobald es wieder da ist. Dafür läuft „Beim Ende“ auch sofort, wenn der Plan außerhalb eines Balkens gespeichert oder eingeschaltet wird.',
+      kind_plan: 'Zeitplan', kind_rule: 'Regel', new_rule: 'Neue Regel', edit_rule: 'Regel bearbeiten', delete_rule: 'Regel löschen',
+      confirm_delete_rule: 'Regel „{name}“ wirklich löschen?', rule_name_ph: 'z. B. Frostschutz',
+      sensor: 'Sensor', add_sensor: 'Sensor wählen …', change: 'Ändern', no_value: 'kein Wert', below: 'unter', above: 'über',
+      rule_when: 'Schaltschwellen', rule_on: 'Bei Ein', rule_off: 'Bei Aus',
+      rule_window: 'Nur in einem Zeitfenster', rule_window_hint: 'Am Ende des Zeitfensters wird „Bei Aus“ ausgeführt.',
+      rule_hint: 'Zwischen den beiden Werten bleibt alles, wie es ist. Beim Speichern und täglich um Mitternacht wird neu geprüft. Wird die Regel ausgeschaltet oder gelöscht, bleiben die Geräte, wie sie gerade sind.',
+      rule_incomplete: 'unvollständig, bitte öffnen und neu speichern',
+      err_rule_sensor: 'Bitte einen Sensor wählen.',
+      err_rule_values: 'Bitte zwei verschiedene Werte für Ein und Aus eingeben.',
+      err_rule_time: 'Bitte zwei verschiedene Zeiten für das Zeitfenster eingeben.',
+      err_rule_devices: 'Bitte mindestens ein Gerät mit einer Aktion „Bei Ein“ und „Bei Aus“ wählen.',
+      err_rule_oneshot: 'Skripte, Szenen und Taster können in Regeln nicht verwendet werden.',
     },
     en: {
       days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -101,6 +118,18 @@
       bar_active: 'Active', bar_once: 'Skip once', bar_off: 'Off', bar_back: 'Skipped, back on {d}',
       hold: 'Catch up on missed end actions',
       hold_hint: 'If a device was unavailable at the end, the action runs as soon as it is back. In return, “At end” also runs right away when the plan is saved or switched on outside of a bar.',
+      kind_plan: 'Schedule', kind_rule: 'Rule', new_rule: 'New rule', edit_rule: 'Edit rule', delete_rule: 'Delete rule',
+      confirm_delete_rule: 'Really delete rule “{name}”?', rule_name_ph: 'e.g. Frost protection',
+      sensor: 'Sensor', add_sensor: 'Choose sensor …', change: 'Change', no_value: 'no value', below: 'below', above: 'above',
+      rule_when: 'Thresholds', rule_on: 'When on', rule_off: 'When off',
+      rule_window: 'Only in a time window', rule_window_hint: '“When off” runs at the end of the time window.',
+      rule_hint: 'Between the two values everything stays as it is. The rule is checked again when it is saved and every day at midnight. If the rule is switched off or deleted, the devices stay as they are.',
+      rule_incomplete: 'incomplete, please open and save again',
+      err_rule_sensor: 'Please choose a sensor.',
+      err_rule_values: 'Please enter two different values for on and off.',
+      err_rule_time: 'Please enter two different times for the time window.',
+      err_rule_devices: 'Please choose at least one device with an action “When on” and “When off”.',
+      err_rule_oneshot: 'Scripts, scenes and buttons cannot be used in rules.',
     },
   };
 
@@ -327,6 +356,86 @@
     return plan;
   }
 
+  const num = (v) => (v == null || String(v).trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  /** entities whose state is a number */
+  const isNumSensor = (st, eid) => ['sensor', 'input_number', 'number'].includes(domainOf(eid)) && !!st
+    && (num(st.state) != null || !!(st.attributes && st.attributes.unit_of_measurement));
+
+  /** mini rule: {sensor, on, off, from, to} – on < off means "on below, off above", otherwise the other way round */
+  function ruleFromItems(group, today) {
+    today = today || todayStr();
+    const plan = {
+      key: group.key, tag: group.tag, name: (group.items.find((i) => i.name) || {}).name || '',
+      schedules: group.items.map((i) => ({ id: i.schedule_id, entity_id: i.entity_id, enabled: i.enabled, tags: i.tags || [], item: i })),
+      days: DAYS.map(() => []), devices: [], readonly: null, pause: null, hold: true,
+      rule: { sensor: '', on: '', off: '', from: null, to: null },
+    };
+    const types = {};
+    for (const [which, role] of [['on', RULE_ON], ['off', RULE_OFF]]) {
+      const it = group.items.find((i) => (i.tags || []).includes(role));
+      if (!it) { plan.incomplete = true; continue; }
+      const slots = it.timeslots || [];
+      const s = slots[0] || {};
+      const c = (s.conditions || [])[0] || {};
+      const a = t2m(s.start);
+      const b = t2m(s.stop);
+      const other = plan.rule.sensor && plan.rule.sensor !== c.entity_id;
+      if (slots.length !== 1 || (s.conditions || []).length !== 1 || !['below', 'above'].includes(c.match_type) || num(c.value) == null || a == null || b == null || other) {
+        plan.readonly = 'ro_cond';
+        continue;
+      }
+      types[which] = c.match_type;
+      plan.rule.sensor = c.entity_id;
+      plan.rule[which] = String(num(c.value));
+      if (a !== 0 || (b !== 0 && b !== 1440)) { plan.rule.from = a; plan.rule.to = b === 0 ? 1440 : b; }
+      for (const act of s.actions || []) {
+        const r = decode(act);
+        let d = plan.devices.find((x) => x.entity === r.eid && !x[which === 'on' ? 'start' : 'end']);
+        if (!d) { d = { entity: r.eid, start: null, end: null }; plan.devices.push(d); }
+        d[which === 'on' ? 'start' : 'end'] = r.spec;
+      }
+    }
+    // the end of the time window needs its own schedule
+    if (plan.rule.from != null && !group.items.some((i) => (i.tags || []).includes(RULE_END))) plan.incomplete = true;
+    // thresholds changed elsewhere so that they no longer fit together
+    if (types.on && types.off) {
+      const below = num(plan.rule.on) < num(plan.rule.off);
+      if (types.on !== (below ? 'below' : 'above') || types.off !== (below ? 'above' : 'below') || num(plan.rule.on) === num(plan.rule.off)) plan.readonly = 'ro_cond';
+    }
+    for (const it of group.items) if (it.start_date && it.start_date > today && (!plan.pause || it.start_date > plan.pause)) plan.pause = it.start_date;
+    return plan;
+  }
+
+  /** rule -> schedules; "off" first, so that a failure in between never leaves a rule that can only switch on */
+  function ruleToSchedules(plan) {
+    const r = plan.rule;
+    const below = num(r.on) < num(r.off);
+    const acts = (k) => plan.devices.filter((d) => d[k]).map((d) => encode(d.entity, d[k])).filter(Boolean);
+    const win = r.from != null && r.to != null;
+    const start = win ? m2t(r.from) : '00:00:00';
+    const stop = win ? m2t(r.to) : '00:00:00';
+    // values as text: the scheduler would cut off the decimals of the sensor for whole numbers
+    const slot = (value, match_type, actions) => [{
+      start, stop, conditions: [{ entity_id: r.sensor, attribute: 'state', match_type, value: String(num(value)) }],
+      condition_type: 'and', track_conditions: true, actions,
+    }];
+    const out = [{ role: RULE_OFF, timeslots: slot(r.off, below ? 'above' : 'below', acts('end')) }];
+    if (win) out.push({ role: RULE_END, timeslots: [{ start: stop, stop: m2t(r.from - 1).replace(/00$/, '59'), actions: acts('end') }] });
+    out.push({ role: RULE_ON, timeslots: slot(r.on, below ? 'below' : 'above', acts('start')) });
+    return out.map((g) => Object.assign({ weekdays: ['daily'] }, g, plan.pause ? { start_date: plan.pause } : {}));
+  }
+
+  function validateRule(plan) {
+    const r = plan.rule;
+    if (!r.sensor) return 'err_rule_sensor';
+    if (num(r.on) == null || num(r.off) == null || num(r.on) === num(r.off)) return 'err_rule_values';
+    if ((r.from == null) !== (r.to == null) || (r.from != null && r.from % 1440 === r.to % 1440)) return 'err_rule_time';
+    const acts = (k) => plan.devices.filter((d) => d[k]).map((d) => encode(d.entity, d[k])).filter(Boolean);
+    if (!acts('start').length || !acts('end').length) return 'err_rule_devices';
+    if ([...acts('start'), ...acts('end')].some(isOneShot)) return 'err_rule_oneshot';
+    return null;
+  }
+
   function buildPlans(items, today) {
     const groups = new Map();
     for (const it of items || []) {
@@ -335,7 +444,7 @@
       if (!groups.has(key)) groups.set(key, { key, tag, items: [] });
       groups.get(key).items.push(it);
     }
-    return [...groups.values()].map((g) => planFromItems(g, today));
+    return [...groups.values()].map((g) => (g.items.some((it) => (it.tags || []).some((x) => RULE_TAGS.includes(x))) ? ruleFromItems : planFromItems)(g, today));
   }
 
   const dayKey = (bars) => JSON.stringify(bars.map((b) => [b.s, b.e, b.pt ? 1 : 0, b.custom ? canonList(b.custom.start) + canonList(b.custom.end) : '', b.from || '']));
@@ -354,6 +463,7 @@
 
   /** plan -> [{weekdays, timeslots, start_date?, bar?}] for scheduler.add / scheduler.edit */
   function planToSchedules(plan) {
+    if (plan.rule) return ruleToSchedules(plan);
     // normal bars first, then one category per own start date (skipped / switched off bars)
     const cats = new Map([['', DAYS.map(() => [])]]);
     plan.days.forEach((bars, d) => bars.forEach((b) => {
@@ -431,6 +541,7 @@
   }
 
   function validatePlan(plan) {
+    if (plan.rule) return validateRule(plan);
     if (!plan.days.some((b) => b.length)) return 'err_no_bars';
     const hasStart = plan.devices.some((d) => d.start);
     const allCustom = plan.days.flat().every((b) => b.custom && b.custom.start && b.custom.start.length);
@@ -482,6 +593,9 @@
     .tg input:checked + span { background: var(--primary-color); }
     .tg input:checked + span::after { transform: translateX(16px); }
     .msg { color: var(--secondary-text-color); font-size: .9em; padding: 8px 0; }
+    .rl { display:flex; align-items:baseline; flex-wrap:wrap; gap: 2px 12px; font-size: .9em; color: var(--secondary-text-color); }
+    .rl b { font-size: 1.25em; font-weight: 500; color: var(--primary-text-color); }
+    .plan.off .rl { opacity: .5; }
     .ro { font-size:.75em; color: var(--warning-color, #ffa600); }
   `;
 
@@ -568,6 +682,12 @@
     .sug .o small { display: block; font-size: .75em; color: var(--secondary-text-color, #727272); }
     .sug .o.none { color: var(--secondary-text-color, #727272); cursor: default; }
     .err { color: var(--error-color, #db4437); font-size: .9em; min-height: 1.2em; margin-top: 8px; }
+    .rsen { display:flex; align-items:center; gap: 10px; }
+    .rsen .dn { flex: 1; }
+    .rsen b { font-weight: 500; white-space: nowrap; }
+    .rth { display:flex; flex-wrap:wrap; gap: 8px 24px; margin-bottom: 10px; }
+    .rth label { display:flex; align-items:center; gap: 8px; }
+    .rth input[type=number] { width: 90px; }
     @media (max-width: 600px) {
       .devs { grid-template-columns: minmax(0,1fr) 32px; grid-auto-flow: row dense; }
       .devs .hd { display:none; }
@@ -608,7 +728,7 @@
     get hass() { return this.card._hass; }
     ename(eid) { const s = this.hass && this.hass.states[eid]; return (s && s.attributes.friendly_name) || eid || ''; }
 
-    state() { return JSON.stringify({ n: this.plan.name, d: this.plan.days, v: this.plan.devices, h: this.plan.hold !== false }); }
+    state() { return JSON.stringify({ n: this.plan.name, d: this.plan.days, v: this.plan.devices, h: this.plan.hold !== false, r: this.plan.rule || null }); }
     dirty() { return this.state() !== this.orig; }
     tryClose() { if (!this.dirty() || window.confirm(this.t('confirm_discard'))) this.close(); }
     close() {
@@ -635,27 +755,29 @@
 
     render() {
       const t = (k) => esc(this.t(k));
+      const rule = this.plan.rule;
       this.root.innerHTML = `
         <style>${EDITOR_CSS}</style>
         <div class="bd"></div>
         <div class="dlg" role="dialog" aria-modal="true">
-          <header><h2>${t(this.isNew ? 'new_plan' : 'edit_plan')}</h2><button class="x" id="x" aria-label="${t('cancel')}">×</button></header>
+          <header><h2>${t(rule ? (this.isNew ? 'new_rule' : 'edit_rule') : (this.isNew ? 'new_plan' : 'edit_plan'))}</h2><button class="x" id="x" aria-label="${t('cancel')}">×</button></header>
           <div class="body">
-            <label class="f">${t('name')}<input id="name" placeholder="${t('name_ph')}" value="${esc(this.plan.name)}"></label>
-            <div class="seg" id="mode">
+            ${this.isNew ? `<div class="seg" id="kind">${['plan', 'rule'].map((k) => `<button data-k="${k}" class="${(k === 'rule') === !!rule ? 'on' : ''}">${t('kind_' + k)}</button>`).join('')}</div>` : ''}
+            <label class="f">${t('name')}<input id="name" placeholder="${t(rule ? 'rule_name_ph' : 'name_ph')}" value="${esc(this.plan.name)}"></label>
+            ${rule ? '<div id="rule"></div>' : `<div class="seg" id="mode">
               ${['daily', 'week', 'single'].map((m) => `<button data-m="${m}" class="${this.mode === m ? 'on' : ''}">${t('mode_' + m)}</button>`).join('')}
             </div>
             <div class="hint">${t(window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 'hint_touch' : 'hint')}</div>
             <div id="grid"></div>
-            <div id="panel"></div>
+            <div id="panel"></div>`}
             <h3>${t('devices')}</h3>
             <div id="devices"></div>
-            <label class="own hold"><input type="checkbox" id="hold" ${this.plan.hold !== false ? 'checked' : ''}> ${t('hold')}</label>
-            <div class="hint">${t('hold_hint')}</div>
+            ${rule ? `<div class="hint">${t('rule_hint')}</div>` : `<label class="own hold"><input type="checkbox" id="hold" ${this.plan.hold !== false ? 'checked' : ''}> ${t('hold')}</label>
+            <div class="hint">${t('hold_hint')}</div>`}
             <div class="err" id="err"></div>
           </div>
           <footer>
-            ${this.isNew ? '' : `<button class="b d" id="del">${t('delete_plan')}</button>`}
+            ${this.isNew ? '' : `<button class="b d" id="del">${t(rule ? 'delete_rule' : 'delete_plan')}</button>`}
             <span class="sp"></span>
             <button class="b" id="cancel">${t('cancel')}</button>
             <button class="b p" id="save">${t('save')}</button>
@@ -667,6 +789,14 @@
       $('save').onclick = () => this.save();
       if ($('del')) $('del').onclick = () => this.del();
       $('name').oninput = (e) => { this.plan.name = e.target.value; };
+      // an old error message disappears with the next input (capture: before the field's own handler)
+      for (const ev of ['input', 'change']) this.root.querySelector('.body').addEventListener(ev, () => this.showErr(null), true);
+      if ($('kind')) $('kind').onclick = (e) => { const b = e.target.closest('button'); if (b) this.setKind(b.dataset.k); };
+      if (rule) {
+        this.renderRule();
+        this.renderDevices();
+        return;
+      }
       $('hold').onchange = (e) => { this.plan.hold = e.target.checked; };
       $('mode').onclick = (e) => { const b = e.target.closest('button'); if (b) this.setMode(b.dataset.m); };
       $('grid').addEventListener('pointerdown', (e) => this.onDown(e));
@@ -676,6 +806,53 @@
       this.renderGrid();
       this.renderPanel();
       this.renderDevices();
+    }
+
+    /** new plan: switch between time schedule and rule, entered values are kept */
+    setKind(k) {
+      if ((k === 'rule') === !!this.plan.rule) return;
+      if (k === 'rule') this.plan.rule = this._rule || { sensor: '', on: '', off: '', from: null, to: null };
+      else { this._rule = this.plan.rule; this.plan.rule = null; }
+      this.render();
+    }
+
+    renderRule() {
+      const el = this.root.getElementById('rule');
+      const t = (k) => esc(this.t(k));
+      const r = this.plan.rule;
+      const st = r.sensor && this.hass.states[r.sensor];
+      const unit = esc((st && st.attributes.unit_of_measurement) || '');
+      const win = r.from != null || r.to != null;
+      const tv = (m) => (m == null ? '' : m2t(m).slice(0, 5));
+      el.innerHTML = `
+        <h3>${t('sensor')}</h3>
+        ${r.sensor ? `<div class="rsen"><div class="dn"><div>${esc(this.ename(r.sensor))}</div><small>${esc(r.sensor)}</small></div>
+          <b>${esc(this.card._sensorText(r.sensor))}</b><button class="b" id="rchg">${t('change')}</button></div>` : this.pickerHtml('rsens', 'add_sensor')}
+        <h3>${t('rule_when')}</h3>
+        <div class="rth">
+          ${['on', 'off'].map((k) => `<label><span id="rl${k}"></span><input type="number" step="any" id="r${k}" value="${esc(r[k])}"> ${unit}</label>`).join('')}
+        </div>
+        <label class="own"><input type="checkbox" id="rwin" ${win ? 'checked' : ''}> ${t('rule_window')}</label>
+        ${win ? `<div class="rth" style="margin-top:8px"><label>${t('from')} <input type="time" id="rfrom" value="${tv(r.from)}"></label><label>${t('to')} <input type="time" id="rto" value="${tv(r.to)}"></label></div>
+          <div class="hint">${t('rule_window_hint')}</div>` : ''}`;
+      const $ = (id) => this.root.getElementById(id);
+      // the direction follows from the two values
+      const labels = () => {
+        const a = num(r.on);
+        const b = num(r.off);
+        const w = (below) => (a == null || b == null || a === b ? '' : ` ${this.t(below ? 'below' : 'above')}`);
+        $('rlon').textContent = this.t('on') + w(a < b);
+        $('rloff').textContent = this.t('off') + w(a > b);
+      };
+      labels();
+      for (const k of ['on', 'off']) $(`r${k}`).oninput = (e) => { r[k] = e.target.value; labels(); };
+      $('rwin').onchange = (e) => { r.from = e.target.checked ? 1320 : null; r.to = e.target.checked ? 360 : null; this.renderRule(); };
+      if (win) {
+        $('rfrom').onchange = (e) => { r.from = t2m(e.target.value); };
+        $('rto').onchange = (e) => { const m = t2m(e.target.value); r.to = m === 0 ? 1440 : m; };
+      }
+      if (r.sensor) $('rchg').onclick = () => { r.sensor = ''; this.renderRule(); };
+      else this.attachPicker('rsens', new Set(), (v) => { r.sensor = v; this.renderRule(); }, (eid) => isNumSensor(this.hass.states[eid], eid));
     }
 
     setMode(m) {
@@ -1002,6 +1179,8 @@
       return this.t(spec.type);
     }
 
+    actLabel(which) { return this.plan.rule ? (which === 'start' ? 'rule_on' : 'rule_off') : (which === 'start' ? 'at_start' : 'at_end'); }
+
     actCell(dev, idx, which) {
       const spec = dev[which];
       const list = actionsFor(dev.entity);
@@ -1015,7 +1194,7 @@
           ? `<input data-v="${idx}:${which}" value="${esc(spec.value)}">`
           : `<input type="number" data-v="${idx}:${which}" value="${esc(spec.value)}" ${def.min != null ? `min="${def.min}"` : ''} ${def.max != null ? `max="${def.max}"` : ''} step="${def.step || 'any'}" title="${esc(def.unit || '')}">`;
       }
-      return `<div class="act" data-l="${esc(this.t(which === 'start' ? 'at_start' : 'at_end'))}"><select data-s="${idx}:${which}">${opts.join('')}</select>${val}</div>`;
+      return `<div class="act" data-l="${esc(this.t(this.actLabel(which)))}"><select data-s="${idx}:${which}">${opts.join('')}</select>${val}</div>`;
     }
 
     renderDevices() {
@@ -1031,7 +1210,7 @@
       const used = new Set(devs.map((d) => d.entity));
       el.innerHTML = `
         <div class="devs">
-          ${devs.length ? `<div class="hd">${t('device')}</div><div class="hd">${t('at_start')}</div><div class="hd">${t('at_end')}</div><div class="hd"></div>` : ''}
+          ${devs.length ? `<div class="hd">${t('device')}</div><div class="hd">${t(this.actLabel('start'))}</div><div class="hd">${t(this.actLabel('end'))}</div><div class="hd"></div>` : ''}
           ${rows}
         </div>
         ${this.pickerHtml('add')}`;
@@ -1059,22 +1238,22 @@
       this.attachPicker('add', used, (v) => {
         devs.push({ entity: v, start: defaultSpec(v, 'start'), end: defaultSpec(v, 'end') });
         this.renderDevices();
-      });
+      }, (eid) => this.allowed(eid) && !(this.plan.rule && actionsFor(eid).every(isOneShot)));
     }
 
-    pickerHtml(id) {
-      return `<div class="pick"><input class="add" id="${id}" placeholder="${esc(this.t('add_device'))}" autocomplete="off"><div class="sug" hidden></div></div>`;
+    pickerHtml(id, ph) {
+      return `<div class="pick"><input class="add" id="${id}" placeholder="${esc(this.t(ph || 'add_device'))}" autocomplete="off"><div class="sug" hidden></div></div>`;
     }
 
     // own suggestion list (datalist does not work in the mobile apps)
-    attachPicker(id, used, onPick) {
+    attachPicker(id, used, onPick, filter) {
       const inp = this.root.getElementById(id);
       const box = inp.nextElementSibling;
       const states = (this.hass && this.hass.states) || {};
       const all = Object.keys(states)
-        .filter((eid) => !used.has(eid) && this.allowed(eid))
+        .filter((eid) => !used.has(eid) && (filter ? filter(eid) : this.allowed(eid)))
         .sort((a, b) => this.ename(a).localeCompare(this.ename(b)));
-      const pick = (v) => { box.hidden = true; inp.value = ''; onPick(v); };
+      const pick = (v) => { box.hidden = true; inp.value = ''; this.showErr(null); onPick(v); };
       const show = () => {
         const q = inp.value.trim().toLowerCase();
         const list = all.filter((e) => !q || e.toLowerCase().includes(q) || this.ename(e).toLowerCase().includes(q)).slice(0, 100);
@@ -1126,7 +1305,7 @@
 
     async save() {
       const btn = this.root.getElementById('save');
-      if (!this.plan.days.some((b) => b.length)) {
+      if (!this.plan.rule && !this.plan.days.some((b) => b.length)) {
         if (this.isNew) { this.showErr('err_no_bars'); return; }
         if (window.confirm(this.t('confirm_empty'))) await this.del(true);
         return;
@@ -1147,7 +1326,7 @@
 
     async del(skipConfirm) {
       const name = this.plan.name || this.t('plan');
-      if (!skipConfirm && !window.confirm(this.t('confirm_delete', { name }))) return;
+      if (!skipConfirm && !window.confirm(this.t(this.plan.rule ? 'confirm_delete_rule' : 'confirm_delete', { name }))) return;
       try {
         await this.card.deletePlan(this.plan);
         this.close();
@@ -1207,7 +1386,7 @@
 
     _sig() {
       if (!this._plans || !this._hass) return '';
-      return this._plans.map((p) => p.schedules.map((s) => (this._hass.states[s.entity_id] || {}).state).join(',')).join('|') + '#' + Math.floor(Date.now() / 60000);
+      return this._plans.map((p) => p.schedules.map((s) => (this._hass.states[s.entity_id] || {}).state).join(',') + (p.rule ? `;${(this._hass.states[p.rule.sensor] || {}).state}` : '')).join('|') + '#' + Math.floor(Date.now() / 60000);
     }
 
     _subscribe() {
@@ -1239,7 +1418,7 @@
         plans = plans.filter((p) => p.devices.some((d) => d.entity && matchEnt(f, d.entity)) ||
           p.days.flat().some((b) => b.custom && [...(b.custom.start || []), ...(b.custom.end || [])].some((a) => typeof a.entity_id === 'string' && matchEnt(f, a.entity_id))));
       }
-      return plans.slice().sort((a, b) => this._planName(a).localeCompare(this._planName(b)));
+      return plans.slice().sort((a, b) => (a.rule ? 1 : 0) - (b.rule ? 1 : 0) || this._planName(a).localeCompare(this._planName(b)));
     }
 
     _ename(eid) { const s = this._hass.states[eid]; return (s && s.attributes.friendly_name) || eid; }
@@ -1247,6 +1426,21 @@
       if (p.name) return p.name;
       const names = p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity));
       return names.length ? names.slice(0, 3).join(', ') + (names.length > 3 ? ' …' : '') : this.t('plan');
+    }
+    _num(v) { try { return v.toLocaleString(this.lang(), { maximumFractionDigits: 2 }); } catch (e) { return String(v); } }
+    /** current value of a sensor with unit */
+    _sensorText(eid) {
+      const st = this._hass.states[eid];
+      const v = st ? num(st.state) : null;
+      return v == null ? this.t('no_value') : `${this._num(v)} ${st.attributes.unit_of_measurement || ''}`.trim();
+    }
+    /** 'Ein unter 3 °C · Aus über 5 °C · 22:00–06:00' */
+    _ruleText(r) {
+      const st = this._hass.states[r.sensor];
+      const unit = (st && st.attributes.unit_of_measurement) || '';
+      const below = num(r.on) < num(r.off);
+      const part = (k, b) => `${this.t(k)} ${this.t(b ? 'below' : 'above')} ${this._num(num(r[k]))} ${unit}`.trim();
+      return [part('on', below), part('off', !below), ...(r.from != null ? [`${fmt(r.from)}–${fmt(r.to)}`] : [])].join(' · ');
     }
     _enabled(p) {
       return p.schedules.some((s) => {
@@ -1304,14 +1498,17 @@
           const en = this._enabled(p);
           const paused = !!(p.pause && p.pause > todayS);
           const track = (label, bars, isToday) => `<div class="tr"><span class="tl">${esc(label)}</span><div class="tk">${bars.map((b) => `<div class="b${b.custom ? ' c' : ''}${b.pt ? ' p' : ''}${b.from ? ' skipd' : ''}" style="left:${(b.s / 1440) * 100}%;width:${((b.e - b.s) / 1440) * 100}%"></div>`).join('')}${isToday ? `<div class="now" style="left:${nowPct}%"></div>` : ''}</div></div>`;
-          const rows = compact
+          const rows = p.rule
+            ? (p.incomplete || p.readonly ? '' : `<div class="rl"><b>${esc(this._sensorText(p.rule.sensor))}</b><span>${esc(this._ruleText(p.rule))}</span></div>`)
+            : compact
             ? track(this.t('today_l'), p.days[today], true)
             : GROUPS[mode].map((g) => track(g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]], p.days[g[0]], g.includes(today))).join('');
           const devs = p.devices.filter((d) => d.entity).length;
           const status = p.readonly
             ? `<span class="ro">⚠ ${esc(this.t(p.readonly))}</span>`
-            : !en ? t('paused') : paused ? esc(this.t('paused_until', { d: this.fmtDate(p.pause) })) : `${esc(this._next(p))}`;
-          const canSkip = c.allow_skip && !p.readonly && en;
+            : p.incomplete ? `<span class="ro">⚠ ${t('rule_incomplete')}</span>`
+            : !en ? t('paused') : paused ? esc(this.t('paused_until', { d: this.fmtDate(p.pause) })) : esc(p.rule ? this._ename(p.rule.sensor) : this._next(p));
+          const canSkip = c.allow_skip && !p.readonly && !p.incomplete && en;
           const menu = canSkip && this._skipOpen === p.key ? `<div class="skm">
               <button class="btn" data-sa="today">${t('skip_today')}</button>
               <label>${t('back_on')} <input type="date" data-sa="until" min="${ymd(addDays(now, 1))}" value="${esc(p.pause || '')}"></label>
@@ -1333,7 +1530,7 @@
         <style>${CARD_CSS}</style>
         <ha-card style="--lw:${lw}">
           ${title || this._config.show_add ? `<div class="hdr"><h1>${esc(title || '')}</h1>${this._config.show_add && !this._error ? `<button class="btn" id="new">+ ${t('new_plan')}</button>` : ''}</div>` : ''}
-          ${this._plans && this._plans.length ? `<div class="axis"><span></span><div class="ticks">${ticks}</div></div>` : ''}
+          ${this._plans && this._filtered().some((p) => !p.rule) ? `<div class="axis"><span></span><div class="ticks">${ticks}</div></div>` : ''}
           ${body}
         </ha-card>`;
       const root = this.shadowRoot;
@@ -1403,18 +1600,27 @@
       const tag = plan.tag || `${TAG_PREFIX}${Math.random().toString(36).slice(2, 8)}`;
       const name = (plan.name || '').trim() || null;
       const existing = plan.schedules;
+      const wasOff = existing.length > 0 && !this._enabled(plan);
+      const used = new Set();
       for (let i = 0; i < groups.length; i++) {
         const g = groups[i];
-        const old = existing[i];
-        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG && x !== NOHOLD_TAG), ...asList(this._config.tags), tag, ...(g.bar ? [BAR_TAG] : []), ...(plan.hold === false ? [NOHOLD_TAG] : [])])];
+        const old = plan.rule ? existing.find((s) => (s.tags || []).includes(g.role)) : existing[i];
+        if (old) used.add(old);
+        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG && x !== NOHOLD_TAG && !RULE_TAGS.includes(x)), ...asList(this._config.tags), tag, ...(g.role ? [g.role] : []), ...(g.bar ? [BAR_TAG] : []), ...(plan.hold === false ? [NOHOLD_TAG] : [])])];
         const data = { name, tags, repeat_type: 'repeat', weekdays: g.weekdays, timeslots: g.timeslots, start_date: g.start_date || null };
         if (old) await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: old.entity_id }, data));
         else await this._hass.callService('scheduler', 'add', data);
       }
-      for (const old of existing.slice(groups.length)) {
+      for (const old of existing.filter((s) => !used.has(s))) {
         await this._hass.callService('scheduler', 'remove', { entity_id: old.entity_id });
       }
       await this._load();
+      // schedules added to a switched off plan start switched on
+      if (wasOff) {
+        const now = (this._plans || []).find((p) => p.tag === tag);
+        const added = (now ? now.schedules : []).map((s) => s.entity_id).filter((e) => e && !existing.some((s) => s.entity_id === e));
+        if (added.length) await this._hass.callService('switch', 'turn_off', { entity_id: added });
+      }
     }
 
     async deletePlan(plan) {

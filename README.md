@@ -17,6 +17,7 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
   lights on / off / brightness, switches, covers open / close / **position**, climate temperature, valves, scenes, scripts, locks, buttons, input/number values, selects …
 - **Point in time** instead of a range: e.g. “07:00 blind open, 12:30 blind to 30 %, 20:00 blind close”
 - **Own actions per bar**, overriding the plan's device table
+- **Mini rules**: switch by a sensor instead of the time, e.g. “on below 3 °C, off above 5 °C”, optionally only in a time window
 - Enable / pause a plan with one toggle, shows the next change
 - **Skip** (optional): skip a plan today or until a date, or skip a single bar once / turn it off
 - **Compact view**: only today's row, for one plan or a few devices – small cards next to other cards
@@ -24,11 +25,11 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
 - Manual switching keeps working – the schedule only acts at the times you set
 - Works for non-admin users (the Scheduler Component services have no admin check)
 - Light and dark theme, mobile layout, German and English
-- Reads plans made with the Scheduler Card (simple on/off plans); plans with conditions or sun-based times are shown read-only
+- Reads plans made with the Scheduler Card (simple on/off plans); plans with other conditions or sun-based times are shown read-only
 
-| Editor | Points in time | Own actions per bar | Mobile |
-|---|---|---|---|
-| ![Editor](docs/editor.png) | ![Points](docs/points.png) | ![Bar actions](docs/bar-actions.png) | ![Mobile](docs/mobile-dark.png) |
+| Editor | Points in time | Own actions per bar | Mini rule | Mobile |
+|---|---|---|---|---|
+| ![Editor](docs/editor.png) | ![Points](docs/points.png) | ![Bar actions](docs/bar-actions.png) | ![Mini rule](docs/rule.png) | ![Mobile](docs/mobile-dark.png) |
 
 ## Installation
 
@@ -92,6 +93,22 @@ entities:
   - valve.*
 ```
 
+## Mini rules
+
+**New plan** → **Rule**: choose a numeric sensor, a value for on and a value for off, and the devices.
+
+- The direction follows from the two values: on 3 / off 5 = on below 3, off above 5 (heating, frost protection); on 26 / off 24 = on above 26, off below 24 (cooling, fan).
+- Between the two values nothing changes, so the device does not switch back and forth.
+- With **Only in a time window** the rule only works between these times; at the end of the window the off action always runs.
+- The rule switches when the sensor crosses a value. It is also checked when it is saved or enabled, when the sensor comes back, and daily at midnight (with a time window: at its start).
+- Manual switching stays until the next crossing or check.
+
+Limits – do not use a rule as the only protection for anything safety-relevant:
+
+- If the sensor is unavailable, nothing is switched; the device stays as it is.
+- If the device is offline while a value is crossed, or restarts in the wrong state, this is only corrected at the next crossing or check.
+- When a rule is switched off or deleted, the devices stay as they are.
+
 ## How plans are stored
 
 Each plan is stored as one or more Scheduler Component schedules sharing a tag `sbc-…` (one schedule per group of days with the same bars). A bar becomes a time slot that runs the start actions; the end actions run in a separate slot. A point in time is stored as a 1‑minute slot.
@@ -104,11 +121,13 @@ The end slot lasts until one second before the next bar (e.g. `11:00:00`–`06:5
 
 Skipping uses the `start_date` of the schedules: a skipped plan gets the date it starts again. A bar that is skipped once or turned off is stored in its own schedule (extra tag `sbc_bar`) with its own start date (`2099-12-31` = off). Once that date has passed, the card merges the bar back into the plan on the next save.
 
+A mini rule is stored as two daily schedules with a tracked sensor condition (extra tags `sbc_rule_on` and `sbc_rule_off`), plus a third one for the off action at the end of a time window (`sbc_rule_end`).
+
 Note: as in the Scheduler Component, actions run when a slot starts. When a plan is saved or enabled during a slot, the actions of that slot run again; after a Home Assistant restart only if the slot started while Home Assistant was down.
 
 ## Deutsch
 
-Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Optional aussetzen (heute / bis Datum, einzelner Balken einmal oder dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
+Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Mini-Regeln schalten nach einem Sensorwert statt nach der Uhrzeit, z. B. „unter 3 °C ein, über 5 °C aus“, auf Wunsch nur in einem Zeitfenster. Optional aussetzen (heute / bis Datum, einzelner Balken einmal oder dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
 
 ## Development
 

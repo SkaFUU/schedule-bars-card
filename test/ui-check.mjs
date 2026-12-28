@@ -467,6 +467,93 @@ try {
   check('config editor: plan options', JSON.stringify(po.opts) === '["Alle Pläne","Coffee","Evening light","Garden","Kitchen blind"]', po.opts);
   check('config editor: compact config', JSON.stringify(po.out) === JSON.stringify({ type: 'custom:schedule-bars-card', view: 'compact', plan: 'sbc-demo2', allow_skip: true, show_toggle: false }), po.out);
 
+  // mini rules: overview, live value, new rule, edit with time window, switched off rule
+  await open('lang=de&rule=1');
+  const lastRow = () => evalJs(`(() => { const p = [...${CARD}.querySelectorAll('.plan')].at(-1); return [p.querySelector('.pn').textContent, p.querySelector('.ps').textContent, p.querySelector('.rl')?.textContent, p.querySelectorAll('.tk').length]; })()`);
+  let rr = await lastRow();
+  check('rule: shown last with value and thresholds', JSON.stringify(rr) === '["Frost protection","Garden pump · Greenhouse temperature","4,2 °CEin unter 3 °C · Aus über 5 °C",0]', rr);
+  await evalJs(`window.__setState('sensor.greenhouse_temperature', '2.75')`);
+  rr = await lastRow();
+  check('rule: value follows the sensor', rr[2].startsWith('2,75 °C'), rr[2]);
+  await evalJs(`window.__setState('sensor.greenhouse_temperature', 'unavailable')`);
+  rr = await lastRow();
+  check('rule: unavailable sensor', rr[2].startsWith('kein Wert'), rr[2]);
+  await evalJs(`window.__setState('sensor.greenhouse_temperature', '4.2')`);
+  await shot('15-rule-overview');
+
+  await evalJs(`${CARD}.getElementById('new').click()`);
+  await sleep(200);
+  await evalJs(`${ED}.querySelector('#kind button[data-k="rule"]').click()`);
+  check('rule: form replaces the grid', await evalJs(`!!${ED}.getElementById('rsens') && !${ED}.getElementById('grid') && !${ED}.getElementById('hold')`));
+  const errOf = () => evalJs(`(() => { ${ED}.getElementById('save').click(); return ${ED}.getElementById('err').textContent; })()`);
+  check('rule: sensor required', (await errOf()).includes('Sensor'));
+  const rs = await rectOf(ED, '#rsens');
+  await click(rs.x + 20, rs.y + rs.h / 2);
+  const sl = await evalJs(`[...${ED}.querySelectorAll('.sug [data-e]')].filter(o => o.offsetParent).map(o => o.dataset.e)`);
+  check('rule: only numeric sensors offered', JSON.stringify(sl) === '["sensor.greenhouse_temperature"]', sl);
+  const sg = await rectOf(ED, '.sug [data-e]');
+  await click(sg.x + 20, sg.y + sg.h / 2);
+  check('rule: values required', (await errOf()).includes('Werte'));
+  const setIn = (id, v, ev) => evalJs(`(() => { const i=${ED}.getElementById('${id}'); i.value='${v}'; i.dispatchEvent(new Event('${ev}')); })()`);
+  await setIn('ron', '26.5', 'input');
+  await setIn('roff', '24', 'input');
+  let rlb = await evalJs(`[${ED}.getElementById('rlon').textContent, ${ED}.getElementById('rloff').textContent]`);
+  check('rule: cooling direction', JSON.stringify(rlb) === '["Ein über","Aus unter"]', rlb);
+  await setIn('ron', '-2.5', 'input');
+  await setIn('roff', '1', 'input');
+  rlb = await evalJs(`[${ED}.getElementById('rlon').textContent, ${ED}.getElementById('rloff').textContent]`);
+  check('rule: heating direction', JSON.stringify(rlb) === '["Ein unter","Aus über"]', rlb);
+  check('rule: device required', (await errOf()).includes('Gerät'));
+  await setIn('add', 'script.watering', 'input');
+  check('rule: scripts not offered', (await evalJs('window.__card._editor.plan.devices.length')) === 0);
+  await setIn('add', 'switch.garden_pump', 'input');
+  check('rule: error disappears after the next input', (await evalJs(`${ED}.getElementById('err').textContent`)) === '');
+  await setIn('name', 'Kalt', 'input');
+  await shot('16-rule-editor');
+  // switching the kind keeps the input
+  await evalJs(`${ED}.querySelector('#kind button[data-k="plan"]').click()`);
+  check('rule: back to schedule shows the grid', await evalJs(`!!${ED}.querySelector('#grid .col') && !!${ED}.getElementById('hold')`));
+  await evalJs(`${ED}.querySelector('#kind button[data-k="rule"]').click()`);
+  await evalJs(`window.__calls.length = 0; ${ED}.getElementById('save').click()`);
+  await sleep(600);
+  let rc = await evalJs('window.__calls');
+  const rcS = (c) => [c.service, c.data.tags && c.data.tags.at(-1), c.data.timeslots && c.data.timeslots.map((x) => x.start + '-' + x.stop + ' ' + (x.conditions ? x.conditions[0].match_type + ' ' + x.conditions[0].value : '')).join()];
+  check('rule: saved as two schedules, off first', JSON.stringify(rc.map(rcS)) === '[["add","sbc_rule_off","00:00:00-00:00:00 above 1"],["add","sbc_rule_on","00:00:00-00:00:00 below -2.5"]]' && rc[0].data.tags[0] === rc[1].data.tags[0], rc.map(rcS));
+  const openRule = async (name) => { await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='${name}').querySelector('.pn').click()`); await sleep(200); };
+  // switched off rule + time window: the added schedule must stay off
+  await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Kalt').querySelector('input[data-tg]').click()`);
+  await sleep(200);
+  await openRule('Kalt');
+  check('rule: no kind switch when editing', !(await evalJs(`!!${ED}.getElementById('kind')`)));
+  await evalJs(`${ED}.getElementById('rwin').click()`);
+  await setIn('rto', '05:30', 'change');
+  await viewport(390, 844, true);
+  await sleep(150);
+  await shot('17-rule-editor-mobile');
+  check('rule: mobile without overflow', (await evalJs(`(() => { const d=${ED}.querySelector('.body'); return d.scrollWidth - d.clientWidth; })()`)) <= 1);
+  await viewport(520, 900);
+  await evalJs(`window.__calls.length = 0; ${ED}.getElementById('save').click()`);
+  await sleep(600);
+  rc = await evalJs('window.__calls');
+  check('rule: time window adds the end schedule', JSON.stringify(rc.slice(0, 3).map(rcS)) === '[["edit","sbc_rule_off","22:00:00-05:30:00 above 1"],["add","sbc_rule_end","05:30:00-21:59:59 "],["edit","sbc_rule_on","22:00:00-05:30:00 below -2.5"]]', rc.map(rcS));
+  check('rule: added schedule of a switched off rule is switched off', rc[3] && rc[3].service === 'turn_off' && rc[3].data.entity_id.length === 1, rc[3]);
+  // remove the window again, then delete
+  await openRule('Kalt');
+  await evalJs(`${ED}.getElementById('rwin').click(); window.__calls.length = 0; ${ED}.getElementById('save').click()`);
+  await sleep(600);
+  rc = await evalJs('window.__calls');
+  check('rule: removing the window removes the end schedule', JSON.stringify(rc.map((c) => c.service)) === '["edit","edit","remove"]', rc.map(rcS));
+  await openRule('Kalt');
+  await evalJs(`window.__calls.length = 0; ${ED}.getElementById('del').click()`);
+  await sleep(600);
+  check('rule: delete removes both schedules', (await evalJs('window.__calls')).filter((c) => c.service === 'remove').length === 2);
+  await open('lang=de&rule=1&plan=sbc-demo5&view=compact&skip=1');
+  check('rule: own card without time axis, skippable', (await evalJs(`${CARD}.querySelectorAll('.plan').length === 1 && !${CARD}.querySelector('.axis') && !!${CARD}.querySelector('.ic')`)));
+  await evalJs(`${CARD}.querySelector('.ic').click(); window.__calls.length = 0; ${CARD}.querySelector('.skm button[data-sa="today"]').click()`);
+  await sleep(600);
+  rc = await evalJs('window.__calls');
+  check('rule: skip today', rc.length === 2 && rc.every((c) => c.service === 'edit' && c.data.start_date === tmr), rc.map((c) => c.data.start_date));
+
   // English
   await viewport(520, 900);
   await open('lang=en');
