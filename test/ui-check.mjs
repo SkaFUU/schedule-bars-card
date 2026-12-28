@@ -1,5 +1,5 @@
 // Headless UI check with Chrome/Edge via CDP (no dependencies).
-// node test/ui-check.mjs [outDir]   env: DATA_DIR (optional real data, served at /data), BROWSER
+// node test/ui-check.mjs [outDir]   env: PART=1|2 (run one half, both can run in parallel), DATA_DIR (optional real data, served at /data), BROWSER
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +31,8 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 // --- browser
-const port = 9400 + Math.floor(Math.random() * 400);
+const PART = process.env.PART || '';
+const port = 9400 + (PART === '2' ? 200 : 0) + Math.floor(Math.random() * 200);
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'sbc-prof-'));
 const proc = spawn(BROWSER, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--window-size=1200,900', 'about:blank'], { stdio: 'ignore' });
 let wsUrl;
@@ -97,6 +98,8 @@ async function open(query) {
 }
 
 try {
+  let calls, col, days;
+  if (PART !== '2') {
   // ---------- overview (demo data)
   await viewport(520, 900);
   await open('lang=de');
@@ -109,7 +112,7 @@ try {
   // ---------- toggle
   await evalJs(`${CARD}.querySelectorAll('.plan')[2].querySelector('input[data-tg]').click()`);
   await sleep(200);
-  let calls = await evalJs('window.__calls');
+  calls = await evalJs('window.__calls');
   check('toggle calls switch service', calls.some((c) => c.domain === 'switch'), calls.at(-1));
 
   // ---------- open editor on Coffee
@@ -117,12 +120,12 @@ try {
   await sleep(300);
   check('editor opened', await evalJs(`!!${ED}`));
   await shot('02-editor');
-  let col = await rectOf(ED, '.col[data-col="0"]');
+  col = await rectOf(ED, '.col[data-col="0"]');
   check('two columns in week mode', (await evalJs(`${ED}.querySelectorAll('.col').length`)) === 2);
 
   // create bar 12:00 -> 14:00 by dragging
   await drag(col.x + col.w / 2, colY(col, 12 * 60 + 3), col.x + col.w / 2, colY(col, 14 * 60));
-  let days = await evalJs('window.__card._editor.plan.days');
+  days = await evalJs('window.__card._editor.plan.days');
   check('drag creates bar 12:00-14:00 on Mon..Fri', JSON.stringify(days[0]) === JSON.stringify([{ s: 360, e: 450 }, { s: 720, e: 840 }]) && JSON.stringify(days[4]) === JSON.stringify(days[0]), days[0]);
   check('weekend untouched', JSON.stringify(days[5]) === JSON.stringify([{ s: 480, e: 600 }]), days[5]);
 
@@ -330,6 +333,9 @@ try {
 
   check('config editor keeps new empty tag field', ce.keep === '["Garten",""]["Garten"]', ce.keep);
 
+  }
+
+  if (PART !== '1') {
   // touch: swipe scrolls, tap creates 1 h, hold+drag creates a range
   await viewport(390, 560, true);
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -410,6 +416,31 @@ try {
   const gst = await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Garden').querySelectorAll('.b.skipd').length`);
   check('overview: Garden still one plan, off bar grey', (await evalJs(`${CARD}.querySelectorAll('.plan').length`)) === 4 && gst === 1, gst);
 
+  // end action as hold slot, option per plan
+  const openGarden = () => evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Garden').querySelector('.pn').click()`);
+  const gardenSave = async (toggle) => {
+    await openGarden();
+    await sleep(300);
+    const was = await evalJs(`${ED}.getElementById('hold').checked`);
+    if (toggle) await evalJs(`${ED}.getElementById('hold').click()`);
+    await evalJs(`window.__calls.length = 0; ${ED}.getElementById('save').click()`);
+    await sleep(600);
+    const e = (await evalJs('window.__calls')).find((c) => c.service === 'edit');
+    return { was, tags: e.data.tags, slots: e.data.timeslots.map((x) => x.start + (x.stop ? '-' + x.stop : '')).join(',') };
+  };
+  await open('lang=de');
+  let gh = await gardenSave(false);
+  check('hold: default on, off lasts until the next bar', gh.was && !gh.tags.includes('sbc_nohold') && gh.slots === '05:30:00-06:15:00,06:15:00-19:59:59,20:00:00-20:45:00,20:45:00-05:29:59', gh);
+  check('hold: overview still shows 2 bars', (await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='Garden').querySelectorAll('.b').length`)) === 2);
+  await openGarden();
+  await sleep(300);
+  await evalJs(`${ED}.getElementById('hold').scrollIntoView({ block: 'center' })`);
+  await shot('14-editor-hold');
+  await evalJs(`${ED}.getElementById('cancel').click()`);
+  gh = await gardenSave(true);
+  check('hold: switched off -> tag + start-only slots', gh.was && gh.tags.includes('sbc_nohold') && gh.slots === '05:30:00-06:15:00,06:15:00,20:00:00-20:45:00,20:45:00', gh);
+  gh = await gardenSave(true);
+  check('hold: switched on again', !gh.was && !gh.tags.includes('sbc_nohold') && gh.slots.includes('20:45:00-05:29:59'), gh);
   // new plan on a single-device card: device prefilled
   await open('lang=de&entities=switch.garden_pump');
   await evalJs(`${CARD}.getElementById('new').click()`);
@@ -440,6 +471,8 @@ try {
   await viewport(520, 900);
   await open('lang=en');
   check('english labels', (await evalJs(`${CARD}.textContent`)).includes('New plan'));
+
+  }
 
   // ---------- real data (optional)
   if (process.env.DATA_DIR) {

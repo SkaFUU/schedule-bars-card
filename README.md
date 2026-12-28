@@ -20,6 +20,7 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
 - Enable / pause a plan with one toggle, shows the next change
 - **Skip** (optional): skip a plan today or until a date, or skip a single bar once / turn it off
 - **Compact view**: only today's row, for one plan or a few devices – small cards next to other cards
+- **Catches up on missed end actions**: if a device was offline at the end time, it is switched as soon as it is back (can be turned off per plan)
 - Manual switching keeps working – the schedule only acts at the times you set
 - Works for non-admin users (the Scheduler Component services have no admin check)
 - Light and dark theme, mobile layout, German and English
@@ -93,15 +94,21 @@ entities:
 
 ## How plans are stored
 
-Each plan is stored as one or more Scheduler Component schedules sharing a tag `sbc-…` (one schedule per group of days with the same bars). A bar becomes a time slot that runs the start actions; the end actions run in a separate slot at the end time. A point in time is stored as a 1‑minute slot.
+Each plan is stored as one or more Scheduler Component schedules sharing a tag `sbc-…` (one schedule per group of days with the same bars). A bar becomes a time slot that runs the start actions; the end actions run in a separate slot. A point in time is stored as a 1‑minute slot.
+
+The end slot lasts until one second before the next bar (e.g. `11:00:00`–`06:59:59`). While a slot is active, the Scheduler Component waits for unavailable devices and runs the action once they are back, so a missed “off” is caught up. If not all days have the same bars, the end slot lasts until midnight at most. The other side of this: “At end” also runs right away when a plan is saved, resumed or switched on outside of a bar. Turn off **Catch up on missed end actions** in the plan editor (tag `sbc_nohold`) to avoid that; the end action then only runs at the end time.
+
+- Plans created before 0.5.0 are converted the next time they are saved.
+- Scripts, scenes, buttons and automation triggers are never caught up, they only run at the end time.
+- A device that comes back in the wrong state *after* the action has already run is not corrected.
 
 Skipping uses the `start_date` of the schedules: a skipped plan gets the date it starts again. A bar that is skipped once or turned off is stored in its own schedule (extra tag `sbc_bar`) with its own start date (`2099-12-31` = off). Once that date has passed, the card merges the bar back into the plan on the next save.
 
-Note: as in the Scheduler Component, actions run at the start (and end) times only. After a Home Assistant restart, or when a plan is enabled while a bar is active, the start actions of the active bar are run again.
+Note: as in the Scheduler Component, actions run when a slot starts. When a plan is saved or enabled during a slot, the actions of that slot run again; after a Home Assistant restart only if the slot started while Home Assistant was down.
 
 ## Deutsch
 
-Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Optional aussetzen (heute / bis Datum, einzelner Balken einmal oder dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
+Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Optional aussetzen (heute / bis Datum, einzelner Balken einmal oder dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
 
 ## Development
 

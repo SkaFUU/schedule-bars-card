@@ -7,12 +7,17 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.4.0';
+  const VERSION = '0.5.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
   // schedules holding single bars with an own start date (skipped once / switched off)
   const BAR_TAG = 'sbc_bar';
   const OFF_DATE = '2099-12-31';
+  // End actions are stored as a "hold" slot that lasts until the next bar, so that the scheduler
+  // catches up when a device was offline. Such a slot is recognized by its stop time ending with
+  // :59 seconds (one second before the next bar). Plans with this tag use start-only slots instead.
+  const NOHOLD_TAG = 'sbc_nohold';
+  const isHold = (slot) => /^\d{1,2}:\d{2}:59$/.test(String((slot && slot.stop) || ''));
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
   const todayStr = () => ymd(new Date());
@@ -55,6 +60,8 @@
       skip: 'Aussetzen', skip_today: 'Heute aussetzen', back_on: 'Wieder ab', resume: 'Fortsetzen',
       paused_until: 'ausgesetzt · wieder ab {d}', today_l: 'Heute',
       bar_active: 'Aktiv', bar_once: 'Einmal aussetzen', bar_off: 'Aus', bar_back: 'Ausgesetzt, wieder ab {d}',
+      hold: 'Verpasstes Ausschalten nachholen',
+      hold_hint: 'War ein Gerät beim Ende nicht erreichbar, wird die Aktion nachgeholt, sobald es wieder da ist. Dafür läuft „Beim Ende“ auch sofort, wenn der Plan außerhalb eines Balkens gespeichert oder eingeschaltet wird.',
     },
     en: {
       days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -92,6 +99,8 @@
       skip: 'Skip', skip_today: 'Skip today', back_on: 'Back on', resume: 'Resume',
       paused_until: 'skipped · back on {d}', today_l: 'Today',
       bar_active: 'Active', bar_once: 'Skip once', bar_off: 'Off', bar_back: 'Skipped, back on {d}',
+      hold: 'Catch up on missed end actions',
+      hold_hint: 'If a device was unavailable at the end, the action runs as soon as it is back. In return, “At end” also runs right away when the plan is saved or switched on outside of a bar.',
     },
   };
 
@@ -149,6 +158,10 @@
   const actionsFor = (eid) => DOMAIN_ACTIONS[domainOf(eid)] || GENERIC;
   const OFF_SERVICES = new Set(['turn_off', 'close_cover', 'close_valve']);
   const isOffLike = (acts) => acts.length > 0 && acts.every((a) => OFF_SERVICES.has(String(a.service || '').split('.')[1]));
+
+  // one-shot actions have no state to catch up with and must not run again when a plan is saved
+  const ONE_SHOT = new Set(['script.turn_on', 'scene.turn_on', 'button.press', 'input_button.press', 'automation.trigger']);
+  const isOneShot = (a) => { const s = String(a.service || ''); return ONE_SHOT.has(s) || s.startsWith('script.') || s.endsWith('.toggle'); };
 
   const defaultSpec = (eid, which) => {
     const list = actionsFor(eid);
@@ -214,6 +227,7 @@
       name: (group.items.find((i) => i.name) || {}).name || '',
       schedules: group.items.map((i) => ({ id: i.schedule_id, entity_id: i.entity_id, enabled: i.enabled, tags: i.tags || [], item: i })),
       days: DAYS.map(() => []), devices: [], readonly: null, pause: null,
+      hold: !group.items.some((i) => (i.tags || []).includes(NOHOLD_TAG)),
     };
     const isBar = (it) => (it.tags || []).includes(BAR_TAG);
     // whole plan paused: start date of the normal schedules lies in the future
@@ -243,7 +257,7 @@
           const b = s.stop ? t2m(s.stop) : null;
           if (a == null || (s.stop && b == null)) { plan.readonly = 'ro_time'; continue; }
           const acts = s.actions || [];
-          if (s.stop && !(legacy && isOffLike(acts))) {
+          if (s.stop && !(group.tag && isHold(s)) && !(legacy && isOffLike(acts))) {
             let e = b;
             if (e === 0) e = 1440;
             if (e <= a) { plan.readonly = 'ro_time'; continue; }
@@ -360,6 +374,16 @@
   }
 
   function daysToSchedules(plan, days) {
+    // hold slots end one second before the next bar of any category
+    const starts = plan.days.map((bars) => bars.map((b) => b.s).sort((x, y) => x - y));
+    const firstStart = Math.min(...starts.flat());
+    const endSlot = (m, acts, d) => {
+      const slot = { start: m2t(m), actions: clone(acts) };
+      if (plan.hold === false || acts.some(isOneShot)) return slot;
+      const next = starts[d].find((x) => x >= m);
+      if (next != null && next - m < 2) return slot;
+      return { start: slot.start, stop: next == null ? '23:59:59' : m2t(next - 1).replace(/00$/, '59'), actions: slot.actions };
+    };
     const startA = plan.devices.filter((d) => d.start).map((d) => encode(d.entity, d.start)).filter(Boolean);
     const endA = plan.devices.filter((d) => d.end).map((d) => encode(d.entity, d.end)).filter(Boolean);
     const sOf = (b) => (b.custom ? b.custom.start : startA);
@@ -372,14 +396,14 @@
       const slots = [];
       if (prevLast && !prevLast.pt && prevLast.e === 1440 && !(bars[0] && bars[0].s === 0)) {
         const ea = eOf(prevLast);
-        if (ea.length) slots.push({ start: '00:00:00', actions: clone(ea) });
+        if (ea.length) slots.push(endSlot(0, ea, d));
       }
       bars.forEach((b, i) => {
         slots.push({ start: m2t(b.s), stop: m2t(b.e), actions: clone(sOf(b)) });
         const next = bars[i + 1];
         if (!b.pt && b.e < 1440 && !(next && next.s === b.e)) {
           const ea = eOf(b);
-          if (ea.length) slots.push({ start: m2t(b.e), actions: clone(ea) });
+          if (ea.length) slots.push(endSlot(b.e, ea, d));
         }
       });
       slots.sort((x, y) => t2m(x.start) - t2m(y.start));
@@ -393,6 +417,13 @@
       if (!groups.has(k)) groups.set(k, { days: [], timeslots: slots });
       groups.get(k).days.push(d);
     });
+    // the scheduler can only run a slot over midnight if the schedule is active on every day
+    for (const g of groups.values()) {
+      if (g.days.length < 7 || firstStart === 0) continue;
+      for (const x of g.timeslots) {
+        if (x.stop === '23:59:59' && x.start !== '00:00:00') x.stop = m2t(firstStart - 1).replace(/00$/, '59');
+      }
+    }
     return [...groups.values()].map((g) => ({
       weekdays: g.days.length === 7 ? ['daily'] : g.days.map((d) => DAYS[d]),
       timeslots: g.timeslots,
@@ -555,7 +586,7 @@
       this.card = card;
       this.isNew = isNew;
       this.plan = clone(Object.assign({}, plan, { schedules: plan.schedules.map((s) => ({ id: s.id, entity_id: s.entity_id, tags: s.tags })) }));
-      this.orig = JSON.stringify({ n: this.plan.name, d: this.plan.days, v: this.plan.devices });
+      this.orig = this.state();
       this.mode = detectMode(this.plan.days);
       this.sel = null;
       this.snap = Number(card._config.snap) || 15;
@@ -577,7 +608,8 @@
     get hass() { return this.card._hass; }
     ename(eid) { const s = this.hass && this.hass.states[eid]; return (s && s.attributes.friendly_name) || eid || ''; }
 
-    dirty() { return JSON.stringify({ n: this.plan.name, d: this.plan.days, v: this.plan.devices }) !== this.orig; }
+    state() { return JSON.stringify({ n: this.plan.name, d: this.plan.days, v: this.plan.devices, h: this.plan.hold !== false }); }
+    dirty() { return this.state() !== this.orig; }
     tryClose() { if (!this.dirty() || window.confirm(this.t('confirm_discard'))) this.close(); }
     close() {
       window.removeEventListener('keydown', this._onKey);
@@ -618,6 +650,8 @@
             <div id="panel"></div>
             <h3>${t('devices')}</h3>
             <div id="devices"></div>
+            <label class="own hold"><input type="checkbox" id="hold" ${this.plan.hold !== false ? 'checked' : ''}> ${t('hold')}</label>
+            <div class="hint">${t('hold_hint')}</div>
             <div class="err" id="err"></div>
           </div>
           <footer>
@@ -633,6 +667,7 @@
       $('save').onclick = () => this.save();
       if ($('del')) $('del').onclick = () => this.del();
       $('name').oninput = (e) => { this.plan.name = e.target.value; };
+      $('hold').onchange = (e) => { this.plan.hold = e.target.checked; };
       $('mode').onclick = (e) => { const b = e.target.closest('button'); if (b) this.setMode(b.dataset.m); };
       $('grid').addEventListener('pointerdown', (e) => this.onDown(e));
       $('grid').addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1232,9 +1267,9 @@
         const ts = new Date(it.timestamps[idx]);
         if (Number.isNaN(ts.getTime())) continue;
         const slots = it.timeslots || [];
-        const legacy = slots.every((x) => x.stop);
+        const legacy = !p.tag && slots.every((x) => x.stop);
         const slot = slots[idx] || {};
-        const isStart = !!slot.stop && !(legacy && isOffLike(slot.actions || []));
+        const isStart = !!slot.stop && !(p.tag && isHold(slot)) && !(legacy && isOffLike(slot.actions || []));
         if (!best || ts < best.ts) best = { ts, isStart };
       }
       if (!best) return this.t('no_next');
@@ -1371,7 +1406,7 @@
       for (let i = 0; i < groups.length; i++) {
         const g = groups[i];
         const old = existing[i];
-        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG), ...asList(this._config.tags), tag, ...(g.bar ? [BAR_TAG] : [])])];
+        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG && x !== NOHOLD_TAG), ...asList(this._config.tags), tag, ...(g.bar ? [BAR_TAG] : []), ...(plan.hold === false ? [NOHOLD_TAG] : [])])];
         const data = { name, tags, repeat_type: 'repeat', weekdays: g.weekdays, timeslots: g.timeslots, start_date: g.start_date || null };
         if (old) await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: old.entity_id }, data));
         else await this._hass.callService('scheduler', 'add', data);
