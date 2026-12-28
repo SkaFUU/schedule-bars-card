@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.6.0';
+  const VERSION = '0.6.1';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
   // schedules holding single bars with an own start date (skipped once / switched off)
@@ -65,6 +65,7 @@
       skip: 'Aussetzen', skip_today: 'Heute aussetzen', back_on: 'Wieder ab', resume: 'Fortsetzen',
       paused_until: 'ausgesetzt · wieder ab {d}', today_l: 'Heute',
       bar_active: 'Aktiv', bar_once: 'Einmal aussetzen', bar_off: 'Aus', bar_back: 'Ausgesetzt, wieder ab {d}',
+      err_gap: 'Zwischen zwei Schaltzeiten müssen mindestens 2 Minuten liegen.',
       hold: 'Verpasstes Ausschalten nachholen',
       hold_hint: 'War ein Gerät beim Ende nicht erreichbar, wird die Aktion nachgeholt, sobald es wieder da ist. Dafür läuft „Beim Ende“ auch sofort, wenn der Plan außerhalb eines Balkens gespeichert oder eingeschaltet wird.',
       kind_plan: 'Zeitplan', kind_rule: 'Regel', new_rule: 'Neue Regel', edit_rule: 'Regel bearbeiten', delete_rule: 'Regel löschen',
@@ -116,6 +117,7 @@
       skip: 'Skip', skip_today: 'Skip today', back_on: 'Back on', resume: 'Resume',
       paused_until: 'skipped · back on {d}', today_l: 'Today',
       bar_active: 'Active', bar_once: 'Skip once', bar_off: 'Off', bar_back: 'Skipped, back on {d}',
+      err_gap: 'Switching times must be at least 2 minutes apart.',
       hold: 'Catch up on missed end actions',
       hold_hint: 'If a device was unavailable at the end, the action runs as soon as it is back. In return, “At end” also runs right away when the plan is saved or switched on outside of a bar.',
       kind_plan: 'Schedule', kind_rule: 'Rule', new_rule: 'New rule', edit_rule: 'Edit rule', delete_rule: 'Delete rule',
@@ -540,9 +542,16 @@
     }));
   }
 
+  /** the scheduler is busy for 1 minute after each start and would miss a switching time in this minute */
+  function tooClose(bars) {
+    const times = [...new Set(bars.flatMap((b) => (b.pt ? [b.s] : [b.s, b.e])))].sort((a, b) => a - b);
+    return times.some((m, i) => i > 0 && m - times[i - 1] < 2);
+  }
+
   function validatePlan(plan) {
     if (plan.rule) return validateRule(plan);
     if (!plan.days.some((b) => b.length)) return 'err_no_bars';
+    if (plan.days.some(tooClose)) return 'err_gap';
     const hasStart = plan.devices.some((d) => d.start);
     const allCustom = plan.days.flat().every((b) => b.custom && b.custom.start && b.custom.start.length);
     if (!hasStart && !allCustom) return 'err_no_devices';

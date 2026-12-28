@@ -273,6 +273,14 @@ ok('rule: validation', () => {
 });
 
 // 11. real data from the user's HA (optional)
+ok('switching times at least 2 minutes apart', () => {
+  const p = (bars) => M.validatePlan({ days: [bars, [], [], [], [], [], []], devices: [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }] });
+  assert.strictEqual(p([{ s: 420, e: 421 }]), 'err_gap');
+  assert.strictEqual(p([{ s: 420, e: 480 }, { s: 481, e: 500 }]), 'err_gap');
+  assert.strictEqual(p([{ s: 420, e: 421, pt: true }, { s: 421, e: 422, pt: true }]), 'err_gap');
+  assert.strictEqual(p([{ s: 420, e: 421, pt: true }, { s: 422, e: 480 }, { s: 480, e: 482 }]), null);
+});
+
 const f = process.argv[2];
 if (f && fs.existsSync(f)) {
   const items = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
