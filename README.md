@@ -138,7 +138,7 @@ The end slot lasts until one second before the next bar (e.g. `11:00:00`–`06:5
 - Scripts, scenes, buttons and automation triggers are never caught up, they only run at the end time.
 - A device that comes back in the wrong state *after* the action has already run is not corrected.
 
-Skipping uses the `start_date` of the schedules: a skipped plan gets the date it starts again. A bar that is skipped once or turned off is stored in its own schedule (extra tag `sbc_bar`) with its own start date (`2099-12-31` = off). Once that date has passed, the card merges the bar back into the plan on the next save.
+Skipping uses the `start_date` of the schedules: a skipped plan gets the date it starts again. A bar that is skipped once or turned off is stored in its own schedule (extra tag `sbc_bar`) with its own start date (`2099-12-31` = off). Once that date has passed, the card merges the bar back into the plan on the next save. If a plan has a bar that ends at 24:00, its end action still runs at 00:00 on the day the plan starts again, even though the bar before it was skipped.
 
 If a bar is skipped or turned off while it is running, the card runs its end actions right away. A device that is offline at that moment is not caught up. Undoing this while the bar's time is still running starts it again. Like every save, skipping also re-runs the actions of the time slot that is active in the rest of the plan.
 
