@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Schedule Bars Card – Preview</title>
 <style>
-  :root { --primary-color:#03a9f4; --primary-text-color:#212121; --secondary-text-color:#727272; --card-background-color:#fff;
-    --divider-color:#e0e0e0; --error-color:#db4437; --text-primary-color:#fff; --disabled-color:#bdbdbd; }
-  body.dark { --primary-text-color:#e1e1e1; --secondary-text-color:#9b9b9b; --card-background-color:#1c1c1c; --divider-color:#333; background:#111 !important; }
+  :root { --primary-color:#009ac7; --primary-text-color:#141414; --secondary-text-color:#5e5e5e; --card-background-color:#fff; --warning-color:#ffa600;
+    --divider-color:rgba(0,0,0,.12); --error-color:#db4437; --text-primary-color:#fff; --mdc-text-field-fill-color:#f5f5f5; }
+  body.dark { --primary-text-color:#e1e1e1; --secondary-text-color:#9b9b9b; --card-background-color:#1c1c1c; --divider-color:rgba(225,225,225,.12); --mdc-text-field-fill-color:rgba(255,255,255,.05); background:#111 !important; }
   body { font-family: Roboto, system-ui, sans-serif; background:#f0f0f0; margin:0; padding:16px; }
-  ha-card { display:block; background: var(--card-background-color); border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.15); color: var(--primary-text-color); }
+  schedule-bars-card { display:block; background: var(--card-background-color); border-radius: 12px; border: 1px solid var(--divider-color); color: var(--primary-text-color); }
   #wrap { max-width: 460px; margin: 0 auto; }
   #log { font: 12px monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 16px; color:#555; }
 </style>
@@ -18,13 +18,38 @@
 <div id="wrap"></div>
 <div id="log"></div>
 <script>
+// stand-in for the ha-icon element of Home Assistant, paths: Material Design Icons (Apache 2.0)
+const ICONS = {
+  "coffee-maker": "M18 6V4H20V2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H20V20H15.97C17.2 19.09 18 17.64 18 16V11H8V16C8 17.64 8.81 19.09 10.03 20H6V4H8V6C8 6.55 8.45 7 9 7H17C17.55 7 18 6.55 18 6M13 8C13.55 8 14 8.45 14 9S13.55 10 13 10 12 9.55 12 9 12.45 8 13 8Z",
+  "water-pump": "M19,14.5C19,14.5 21,16.67 21,18A2,2 0 0,1 19,20A2,2 0 0,1 17,18C17,16.67 19,14.5 19,14.5M5,18V9A2,2 0 0,1 3,7A2,2 0 0,1 5,5V4A2,2 0 0,1 7,2H9A2,2 0 0,1 11,4V5H19A2,2 0 0,1 21,7V9L21,11A1,1 0 0,1 22,12A1,1 0 0,1 21,13H17A1,1 0 0,1 16,12A1,1 0 0,1 17,11V9H11V18H12A2,2 0 0,1 14,20V22H2V20A2,2 0 0,1 4,18H5Z",
+  "lightbulb": "M12,2A7,7 0 0,0 5,9C5,11.38 6.19,13.47 8,14.74V17A1,1 0 0,0 9,18H15A1,1 0 0,0 16,17V14.74C17.81,13.47 19,11.38 19,9A7,7 0 0,0 12,2M9,21A1,1 0 0,0 10,22H14A1,1 0 0,0 15,21V20H9V21Z",
+  "roller-shade": "M20 19V3H4V19H2V21H22V19H20M6 19V13H11V14.8C10.6 15.1 10.2 15.6 10.2 16.2C10.2 17.2 11 18 12 18S13.8 17.2 13.8 16.2C13.8 15.6 13.5 15.1 13 14.8V13H18V19H6Z",
+  "thermostat": "M16.95,16.95L14.83,14.83C15.55,14.1 16,13.1 16,12C16,11.26 15.79,10.57 15.43,10L17.6,7.81C18.5,9 19,10.43 19,12C19,13.93 18.22,15.68 16.95,16.95M12,5C13.57,5 15,5.5 16.19,6.4L14,8.56C13.43,8.21 12.74,8 12,8A4,4 0 0,0 8,12C8,13.1 8.45,14.1 9.17,14.83L7.05,16.95C5.78,15.68 5,13.93 5,12A7,7 0 0,1 12,5M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12C22,6.47 17.5,2 12,2Z",
+  "thermometer": "M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z",
+  "script-text": "M17.8,20C17.4,21.2 16.3,22 15,22H5C3.3,22 2,20.7 2,19V18H5L14.2,18C14.6,19.2 15.7,20 17,20H17.8M19,2C20.7,2 22,3.3 22,5V6H20V5C20,4.4 19.6,4 19,4C18.4,4 18,4.4 18,5V18H17C16.4,18 16,17.6 16,17V16H5V5C5,3.3 6.3,2 8,2H19M8,6V8H15V6H8M8,10V12H14V10H8Z",
+  "form-dropdown": "M17 5H20L18.5 7L17 5M3 2H21C22.11 2 23 2.9 23 4V8C23 9.11 22.11 10 21 10H16V20C16 21.11 15.11 22 14 22H3C1.9 22 1 21.11 1 20V4C1 2.9 1.9 2 3 2M3 4V8H14V4H3M21 8V4H16V8H21M3 20H14V10H3V20M5 12H12V14H5V12M5 16H12V18H5V16Z",
+  "account": "M12,4A4,4 0 0,1 16,8A4,4 0 0,1 12,12A4,4 0 0,1 8,8A4,4 0 0,1 12,4M12,14C16.42,14 20,15.79 20,18V20H4V18C4,15.79 7.58,14 12,14Z",
+  "eye": "M12,9A3,3 0 0,0 9,12A3,3 0 0,0 12,15A3,3 0 0,0 15,12A3,3 0 0,0 12,9M12,17A5,5 0 0,1 7,12A5,5 0 0,1 12,7A5,5 0 0,1 17,12A5,5 0 0,1 12,17M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5Z",
+  "window-shutter": "M3 4H21V8H19V20H17V8H7V20H5V8H3V4M8 9H16V11H8V9M8 12H16V14H8V12M8 15H16V17H8V15M8 18H16V20H8V18Z",
+  "toggle-switch-variant": "M18.4 1.6C18 1.2 17.5 1 17 1H7C6.5 1 6 1.2 5.6 1.6C5.2 2 5 2.5 5 3V21C5 21.5 5.2 22 5.6 22.4C6 22.8 6.5 23 7 23H17C17.5 23 18 22.8 18.4 22.4C18.8 22 19 21.5 19 21V3C19 2.5 18.8 2 18.4 1.6M16 7C16 7.6 15.6 8 15 8H9C8.4 8 8 7.6 8 7V5C8 4.4 8.4 4 9 4H15C15.6 4 16 4.4 16 5V7Z",
+  "calendar-clock": "M15,13H16.5V15.82L18.94,17.23L18.19,18.53L15,16.69V13M19,8H5V19H9.67C9.24,18.09 9,17.07 9,16A7,7 0 0,1 16,9C17.07,9 18.09,9.24 19,9.67V8M5,21C3.89,21 3,20.1 3,19V5C3,3.89 3.89,3 5,3H6V1H8V3H16V1H18V3H19A2,2 0 0,1 21,5V11.1C22.24,12.36 23,14.09 23,16A7,7 0 0,1 16,23C14.09,23 12.36,22.24 11.1,21H5M16,11.15A4.85,4.85 0 0,0 11.15,16C11.15,18.68 13.32,20.85 16,20.85A4.85,4.85 0 0,0 20.85,16C20.85,13.32 18.68,11.15 16,11.15Z"
+};
+customElements.define('ha-card', class extends HTMLElement { connectedCallback() { this.style.display = 'block'; } });
+customElements.define('ha-icon', class extends HTMLElement {
+  connectedCallback() {
+    this.style.cssText = 'display:inline-flex';
+    const p = ICONS[(this.getAttribute('icon') || '').replace('mdi:', '')];
+    if (!p) window.__missingIcons = (window.__missingIcons || []).concat(this.getAttribute('icon'));
+    this.innerHTML = `<svg viewBox="0 0 24 24" style="width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px);fill:currentColor"><path d="${p || ''}"/></svg>`;
+  }
+});
 // Fake hass: scheduler store in memory, service calls are logged, nothing leaves the page.
 const DEMO_STATES = {
-  'switch.coffee_machine': { state: 'off', attributes: { friendly_name: 'Coffee machine' } },
-  'switch.garden_pump': { state: 'off', attributes: { friendly_name: 'Garden pump' } },
+  'switch.coffee_machine': { state: 'off', attributes: { friendly_name: 'Coffee machine', icon: 'mdi:coffee-maker' } },
+  'switch.garden_pump': { state: 'off', attributes: { friendly_name: 'Garden pump', icon: 'mdi:water-pump' } },
   'light.living_room': { state: 'on', attributes: { friendly_name: 'Living room light' } },
-  'cover.kitchen_blind': { state: 'open', attributes: { friendly_name: 'Kitchen blind' } },
-  'sensor.greenhouse_temperature': { state: '4.2', attributes: { friendly_name: 'Greenhouse temperature', unit_of_measurement: '°C' } },
+  'cover.kitchen_blind': { state: 'open', attributes: { friendly_name: 'Kitchen blind', icon: 'mdi:roller-shade' } },
+  'sensor.greenhouse_temperature': { state: '4.2', attributes: { friendly_name: 'Greenhouse temperature', icon: 'mdi:thermometer', unit_of_measurement: '°C' } },
   'sensor.weather_text': { state: 'sunny', attributes: { friendly_name: 'Weather' } },
   'script.watering': { state: 'off', attributes: { friendly_name: 'Watering' } },
   'input_select.house_mode': { state: 'Away', attributes: { friendly_name: 'House mode', options: ['Home', 'Away', 'Holiday'] } },
@@ -64,6 +89,19 @@ const DEMO_DEP = [
   { schedule_id: 'ff63', name: 'Morning blind', weekdays: ['daily'], tags: ['sbc-demo6', 'sbc_dep'], enabled: true, timeslots: [{ start: '07:00:00', stop: '18:00:00', ...mode('is', 'Away'), actions: [pos(30)] }] },
 ];
 
+// next change of a plan, like the Scheduler Component reports it
+const withNext = (it) => {
+  const now = new Date();
+  const ts = it.timeslots.map((sl) => {
+    for (let d = 0; d < 8; d++) {
+      const x = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d, ...sl.start.split(':').map(Number));
+      const wd = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][x.getDay()];
+      if (x > now && (it.weekdays.includes('daily') || it.weekdays.includes(wd))) return x;
+    }
+    return new Date(now.getTime() + 9 * 864e5);
+  });
+  return { ...it, timestamps: ts.map((x) => x.toISOString()), next_entries: ts.map((x, i) => i).sort((a, b) => ts[a] - ts[b]) };
+};
 const log = (...a) => { document.getElementById('log').textContent += a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n'; };
 window.__calls = [];
 
@@ -93,7 +131,8 @@ async function main() {
     language: q.get('lang') || 'de', locale: { language: q.get('lang') || 'de' },
     get states() { return states; },
     connection: { subscribeMessage: async (cb) => { subs.push(cb); return () => {}; } },
-    callWS: async (msg) => { if (msg.type === 'scheduler') return JSON.parse(JSON.stringify(items)); throw { code: 'unknown_command' }; },
+    themes: { darkMode: !!q.get('dark') },
+    callWS: async (msg) => { if (msg.type === 'scheduler') return JSON.parse(JSON.stringify(q.get('data') ? items : items.map(withNext))); throw { code: 'unknown_command' }; },
     callService: async (domain, service, data) => {
       window.__calls.push({ domain, service, data: JSON.parse(JSON.stringify(data)) });
       log('callService', domain + '.' + service, data);

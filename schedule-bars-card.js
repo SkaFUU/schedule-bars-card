@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.8.0';
+  const VERSION = '0.9.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
   // schedules holding single bars with an own start date (skipped once / switched off)
@@ -64,7 +64,7 @@
       confirm_empty: 'Der Plan hat keine Balken mehr. Plan löschen?',
       confirm_discard: 'Änderungen verwerfen?',
       kind_range: 'Zeitraum', kind_point: 'Zeitpunkt', at: 'Um', own_actions: 'Eigene Aktionen für diesen Balken',
-      own_hint: 'Gilt nur für diesen Balken (an allen Tagen dieser Spalte). Die Tabelle unten gilt für alle anderen.',
+      own_hint: 'Gilt nur für diesen Balken (an allen Tagen dieser Spalte). Für alle anderen gilt „Geräte & Aktionen“.',
       readonly: 'Dieser Plan kann hier nicht bearbeitet werden ({reason}). Bitte mit der Scheduler Card bearbeiten.',
       ro_time: 'Zeiten mit Sonnenstand', ro_cond: 'Bedingungen', ro_overlap: 'überschneidende Tage',
       saving: 'Speichere …', loading: 'Lade Zeitpläne …',
@@ -93,6 +93,7 @@
       err_rule_time: 'Bitte zwei verschiedene Zeiten für das Zeitfenster eingeben.',
       err_rule_devices: 'Bitte mindestens ein Gerät mit einer Aktion „Bei Ein“ und „Bei Aus“ wählen.',
       dep: '„Beim Start“ abhängig von einem Status', dep_pick: 'Status wählen, z. B. Auswahlliste oder Anwesenheit …', dep_other: 'Sonst (alle anderen Werte)',
+      remove: 'Entfernen', dep_short: 'Zum Beispiel je nach Auswahlliste oder Anwesenheit etwas anderes schalten.',
       dep_add: 'Wert hinzufügen …', dep_now: 'jetzt', dep_none: 'keine Aktion',
       dep_hint: 'Die Balken bestimmen, wann geschaltet wird, der Status bestimmt, was. Ändert sich der Status während eines Balkens, wird gleich neu geschaltet. Bei „—“ bleibt das Gerät, wie es ist. „Beim Ende“ läuft immer.',
       err_dep: 'Bitte einen Status wählen und bei mindestens einem Wert eine Aktion einstellen.',
@@ -121,7 +122,7 @@
       confirm_empty: 'The plan has no bars left. Delete the plan?',
       confirm_discard: 'Discard changes?',
       kind_range: 'Time range', kind_point: 'Point in time', at: 'At', own_actions: 'Own actions for this bar',
-      own_hint: 'Applies to this bar only (on all days of this column). The table below applies to all others.',
+      own_hint: 'Applies to this bar only (on all days of this column). “Devices & actions” applies to all others.',
       readonly: 'This plan cannot be edited here ({reason}). Please edit it with the Scheduler Card.',
       ro_time: 'sun-based times', ro_cond: 'conditions', ro_overlap: 'overlapping days',
       saving: 'Saving …', loading: 'Loading schedules …',
@@ -150,6 +151,7 @@
       err_rule_time: 'Please enter two different times for the time window.',
       err_rule_devices: 'Please choose at least one device with an action “When on” and “When off”.',
       dep: '“At start” depends on a state', dep_pick: 'Choose state, e.g. dropdown or presence …', dep_other: 'Otherwise (all other values)',
+      remove: 'Remove', dep_short: 'For example a different action per dropdown value or presence.',
       dep_add: 'Add value …', dep_now: 'now', dep_none: 'no action',
       dep_hint: 'The bars decide when, the state decides what. If the state changes during a bar, the matching action runs right away. With “—” the device stays as it is. “At end” always runs.',
       err_dep: 'Please choose a state and set an action for at least one value.',
@@ -687,170 +689,256 @@
     return null;
   }
 
+  // ------------------------------------------------------------------ icons
+  // paths of the Material Design Icons (Apache 2.0) that Home Assistant uses for the same purpose
+  const MDI = {
+    close: 'M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z',
+    plus: 'M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z',
+    pause: 'M14,19H18V5H14M6,19H10V5H6V19Z',
+    del: 'M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z',
+    alert: 'M13,14H11V10H13M13,18H11V16H13M1,21H23L12,2L1,21Z',
+    copy: 'M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z',
+  };
+  const svg = (k) => `<svg class="mi" viewBox="0 0 24 24" aria-hidden="true"><path d="${MDI[k]}"/></svg>`;
+  const DOMAIN_ICONS = {
+    light: 'lightbulb', switch: 'toggle-switch-variant', input_boolean: 'toggle-switch-outline', fan: 'fan', siren: 'bullhorn', humidifier: 'air-humidifier',
+    media_player: 'cast', water_heater: 'water-boiler', remote: 'remote', automation: 'robot', cover: 'window-shutter', valve: 'pipe-valve', climate: 'thermostat',
+    scene: 'palette', script: 'script-text', lock: 'lock', button: 'button-pointer', input_button: 'button-pointer', input_number: 'ray-vertex', number: 'ray-vertex',
+    input_select: 'form-dropdown', select: 'form-dropdown', sensor: 'eye', binary_sensor: 'radiobox-blank', person: 'account', device_tracker: 'account',
+    sun: 'white-balance-sunny', weather: 'weather-partly-cloudy', schedule: 'calendar-clock', calendar: 'calendar', timer: 'timer-outline',
+    vacuum: 'robot-vacuum', alarm_control_panel: 'shield', group: 'google-circles-communities',
+  };
+  const CLASS_ICONS = {
+    outlet: 'power-plug', temperature: 'thermometer', humidity: 'water-percent', moisture: 'water-percent', illuminance: 'brightness-5', power: 'flash', energy: 'lightning-bolt',
+    battery: 'battery', wind_speed: 'weather-windy', pressure: 'gauge', garage: 'garage', gate: 'gate', awning: 'awning-outline', blind: 'blinds-horizontal', shade: 'roller-shade',
+    curtain: 'curtains', door: 'door', window: 'window-closed', motion: 'motion-sensor', occupancy: 'home', water: 'water', gas: 'meter-gas',
+  };
+  /** icon of an entity: own icon, icon of the entity registry, otherwise by device class or domain */
+  const iconOf = (hass, eid) => {
+    const st = hass && hass.states[eid];
+    const at = (st && st.attributes) || {};
+    const reg = (hass && hass.entities && hass.entities[eid]) || {};
+    return at.icon || reg.icon || `mdi:${CLASS_ICONS[at.device_class] || DOMAIN_ICONS[domainOf(eid)] || 'bookmark'}`;
+  };
+  const iconHtml = (hass, eid) => `<ha-icon icon="${esc(iconOf(hass, eid))}"></ha-icon>`;
+
   // ------------------------------------------------------------------ styles
-  const CARD_CSS = `
+  const SWITCH_CSS = `
+    .sw { position:relative; width:44px; height:24px; flex:none; display:block; }
+    .sw input { opacity:0; width:100%; height:100%; margin:0; position:absolute; cursor:pointer; z-index:1; }
+    .sw i { position:absolute; inset:0; border-radius:12px; background: color-mix(in srgb, var(--primary-text-color, #212121) 28%, transparent); transition: background .2s; }
+    .sw i::after { content:''; position:absolute; left:4px; top:4px; width:16px; height:16px; border-radius:50%; background:#fff; transition: transform .2s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+    .sw input:checked + i { background: var(--primary-color, #03a9f4); }
+    .sw input:checked + i::after { transform: translateX(20px); }
+    .sw input:focus-visible + i { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
+    .mi { width:24px; height:24px; fill: currentColor; flex:none; display:block; }
+  `;
+  const CARD_CSS = SWITCH_CSS + `
     :host { display:block; }
-    ha-card { padding: 12px 16px 14px; }
-    .hdr { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
-    .hdr h1 { font-size: 1.15em; font-weight: 500; margin: 0; flex: 1; color: var(--primary-text-color); }
-    .btn { font: inherit; border: 1px solid var(--divider-color); background: transparent; color: var(--primary-color);
-      border-radius: 18px; padding: 5px 12px; cursor: pointer; font-size: .9em; }
-    .btn:hover { background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-    .axis { display:grid; grid-template-columns: var(--lw) 1fr; font-size:.7em; color: var(--secondary-text-color); margin: 2px 0 0; }
-    .axis .ticks { position:relative; height: 12px; }
+    ha-card { padding: 0 16px 12px; --pc: var(--sbc-bar-color, var(--primary-color, #03a9f4)); -webkit-tap-highlight-color: transparent; }
+    .hdr { display:flex; align-items:center; gap:8px; min-height: 40px; padding: 16px 0 8px; }
+    .hdr h1 { font-family: var(--ha-card-header-font-family, inherit); font-size: var(--ha-card-header-font-size, 24px); font-weight: 400; line-height: 1.3; margin: 0; flex: 1; min-width:0;
+      color: var(--ha-card-header-color, var(--primary-text-color)); }
+    .plans { padding-top: 4px; }
+    .hdr + .plans { padding-top: 0; }
+    .btn { font: inherit; font-size: 14px; font-weight: 500; border: none; cursor: pointer; height: 40px; padding: 0 16px; border-radius: 20px; white-space:nowrap;
+      display:inline-flex; align-items:center; gap: 6px; color: var(--ha-color-on-primary-normal, var(--primary-color)); background: var(--ha-color-fill-primary-normal-resting, color-mix(in srgb, var(--primary-color) 18%, transparent)); }
+    .btn:hover { background: var(--ha-color-fill-primary-normal-hover, color-mix(in srgb, var(--primary-color) 28%, transparent)); }
+    .btn:focus-visible, .ic:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    .btn .mi { width:20px; height:20px; margin-left: -4px; }
+    .axis { display:grid; grid-template-columns: var(--lw) 1fr; font-size: 11px; line-height: 14px; color: var(--secondary-text-color); margin-top: 2px; }
+    .axis .ticks { position:relative; height: 14px; }
     .axis .ticks span { position:absolute; transform: translateX(-50%); }
     .axis .ticks span:first-child { transform:none; } .axis .ticks span:last-child { transform: translateX(-100%); }
-    .plan { padding: 8px 0 6px; border-top: 1px solid var(--divider-color); cursor: pointer; }
-    .plan:first-of-type { border-top: none; }
+    .plan { padding: 8px; margin: 0 -8px 4px; border-radius: 12px; cursor: pointer; transition: background .15s; }
+    .plan:last-child { margin-bottom: 0; }
+    @media (hover: hover) { .plan:hover { background: color-mix(in srgb, var(--primary-text-color) 4%, transparent); } }
     .plan.off .tk .b { opacity: .35; }
-    .ph { display:flex; align-items:center; gap: 10px; margin-bottom: 5px; }
+    .ph { display:flex; align-items:center; gap: 12px; margin-bottom: 8px; }
+    .av { flex:none; width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center; --mdc-icon-size: 24px;
+      color: var(--pc); background: color-mix(in srgb, var(--pc) 20%, transparent); }
+    .plan.off .av { color: var(--secondary-text-color); background: color-mix(in srgb, var(--secondary-text-color) 18%, transparent); }
     .pt { flex:1; min-width:0; }
-    .pn { font-weight: 500; color: var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .ps { font-size: .8em; color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .tr { display:grid; grid-template-columns: var(--lw) 1fr; align-items:center; margin: 2px 0; }
-    .tl { font-size: .75em; color: var(--secondary-text-color); }
-    .tk { position:relative; height: 14px; border-radius: 7px; overflow:hidden;
-      background: var(--sbc-track-color, color-mix(in srgb, var(--primary-text-color) 8%, transparent)); }
-    .tk .b { position:absolute; top:0; bottom:0; background: var(--sbc-bar-color, var(--primary-color)); border-radius: 7px; }
-    .tk .b.c { background: repeating-linear-gradient(45deg, var(--sbc-bar-color, var(--primary-color)) 0 5px, color-mix(in srgb, var(--sbc-bar-color, var(--primary-color)) 70%, white) 5px 10px); }
-    .tk .b.p { width: 8px !important; margin-left: -4px; border-radius: 50%; top: 3px; bottom: 3px; }
-    .plan.cp .tk { height: 18px; border-radius: 9px; }
+    .pn { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .ps { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .tr { display:grid; grid-template-columns: var(--lw) 1fr; align-items:center; margin: 4px 0; }
+    .tl { font-size: 12px; color: var(--secondary-text-color); }
+    .tk { position:relative; height: 16px; border-radius: 6px; overflow:hidden; --gl: color-mix(in srgb, var(--primary-text-color) 12%, transparent);
+      background: linear-gradient(var(--gl) 0 0) 25% 0 / 1px 100% no-repeat, linear-gradient(var(--gl) 0 0) 50% 0 / 1px 100% no-repeat, linear-gradient(var(--gl) 0 0) 75% 0 / 1px 100% no-repeat,
+        var(--sbc-track-color, color-mix(in srgb, var(--primary-text-color) 7%, transparent)); }
+    .tk .b { position:absolute; top:0; bottom:0; background: var(--pc); border-radius: 6px; }
+    .tk .b.c { background: repeating-linear-gradient(45deg, var(--pc) 0 5px, color-mix(in srgb, var(--pc) 75%, white) 5px 10px); }
+    .tk .b.p { width: 10px !important; margin-left: -5px; border-radius: 50%; top: 3px; bottom: 3px; }
+    .plan.cp .tk { height: 20px; }
+    .plan.cp .tk .b.p { top: 5px; bottom: 5px; }
     .tk .b.skipd { opacity: .3; filter: grayscale(1); }
-    .plan.sk .tk { height: 22px; border-radius: 11px; }
-    .plan.sk .tk .b { border-radius: 11px; }
-    .plan.sk .tk .b.p { width: 12px !important; margin-left: -6px; top: 5px; bottom: 5px; border-radius: 50%; }
+    .plan.sk .tk { height: 24px; border-radius: 8px; }
+    .plan.sk .tk .b { border-radius: 8px; }
+    .plan.sk .tk .b.p { width: 14px !important; margin-left: -7px; top: 5px; bottom: 5px; border-radius: 50%; }
     .tk .b:focus-visible { outline: 2px solid var(--primary-text-color); outline-offset: -2px; }
     .plan.busy { opacity: .6; pointer-events: none; }
-    .sn { font-size: .8em; color: var(--secondary-text-color); margin: 3px 0 0 var(--lw); }
-    .ic { flex:none; width:32px; height:32px; border-radius:50%; border:1px solid var(--divider-color); background:transparent;
-      color: var(--secondary-text-color); cursor:pointer; font-size: 14px; line-height: 1; padding: 0; }
-    .ic.on { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
-    .skm { display:flex; flex-wrap:wrap; align-items:center; gap: 6px 10px; margin: 0 0 6px; padding: 8px 10px; border-radius: 10px;
-      background: color-mix(in srgb, var(--primary-color) 8%, transparent); font-size: .9em; cursor: default; }
-    .skm label { display:flex; align-items:center; gap:6px; color: var(--secondary-text-color); }
-    .skm input { font: inherit; color: var(--primary-text-color); background: transparent; border: 1px solid var(--divider-color); border-radius: 8px; padding: 4px 6px; }
-    .tk .now { position:absolute; top:-1px; bottom:-1px; width:2px; background: var(--error-color, #db4437); border-radius:1px; }
-    .tg { position:relative; width:36px; height:20px; flex:none; }
-    .tg input { opacity:0; width:100%; height:100%; margin:0; position:absolute; cursor:pointer; z-index:1; }
-    .tg span { position:absolute; inset:0; border-radius:10px; background: var(--disabled-color, #bdbdbd); transition: background .2s; }
-    .tg span::after { content:''; position:absolute; left:2px; top:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition: transform .2s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
-    .tg input:checked + span { background: var(--primary-color); }
-    .tg input:checked + span::after { transform: translateX(16px); }
-    .msg { color: var(--secondary-text-color); font-size: .9em; padding: 8px 0; }
-    .rl { display:flex; align-items:baseline; flex-wrap:wrap; gap: 2px 12px; font-size: .9em; color: var(--secondary-text-color); }
-    .rl b { font-size: 1.25em; font-weight: 500; color: var(--primary-text-color); }
+    .sn { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); margin: 4px 0 0 var(--lw); }
+    .ic { flex:none; width:40px; height:40px; border-radius:50%; border:none; background:transparent; display:flex; align-items:center; justify-content:center;
+      color: var(--secondary-text-color); cursor:pointer; padding: 0; margin: 0 -6px; }
+    .ic:hover { background: color-mix(in srgb, var(--primary-text-color) 8%, transparent); }
+    .ic.on { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 20%, transparent); }
+    .skm { display:flex; flex-wrap:wrap; align-items:center; gap: 8px 12px; margin: 0 0 8px; padding: 12px; border-radius: 12px;
+      border: 1px solid var(--divider-color); cursor: default; }
+    .skm label { display:flex; align-items:center; gap:8px; font-size: 14px; color: var(--secondary-text-color); }
+    .skm input { font: inherit; font-size: 14px; height: 40px; box-sizing: border-box; color: var(--primary-text-color); background: var(--mdc-text-field-fill-color, var(--input-fill-color, rgba(127,127,127,.12)));
+      border: none; border-bottom: 1px solid var(--secondary-text-color); border-radius: 4px 4px 0 0; padding: 0 12px; }
+    .tk .now { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background: var(--error-color, #db4437); }
+    .msg { color: var(--secondary-text-color); font-size: 14px; padding: 8px 0; }
+    .rl { display:flex; align-items:baseline; flex-wrap:wrap; gap: 0 12px; margin-left: 52px; font-size: 12px; line-height: 20px; color: var(--secondary-text-color); }
+    .rl b { font-size: 20px; line-height: 28px; font-weight: 400; color: var(--primary-text-color); }
     .plan.off .rl { opacity: .5; }
-    .ro { font-size:.75em; color: var(--warning-color, #ffa600); }
+    .ro { color: var(--warning-color, #ffa600); }
+    .ro .mi { width:14px; height:14px; display:inline-block; vertical-align: -2px; }
   `;
 
-  const EDITOR_CSS = `
-    #dep { margin: 14px 0 10px; }
-    .dcase { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--divider-color); border-radius: 10px; }
-    .dcase.cur { border-color: var(--primary-color); }
-    .dch { display:flex; align-items:center; gap: 8px; margin-bottom: 4px; }
-    .dch b { flex:1; min-width:0; font-weight: 500; overflow-wrap: anywhere; }
-    .dch small { color: var(--primary-color); }
-    .devs.cs { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
-    .dadd { display:flex; gap: 8px; margin-top: 8px; }
-    .dadd select, .dadd input { flex:1; min-width:0; }
+  // fields look like the ones in the dialogs of Home Assistant: filled, line below, label inside
+  const EDITOR_CSS = SWITCH_CSS + `
     :host { all: initial; }
     * { box-sizing: border-box; }
-    .bd { position:fixed; inset:0; background: rgba(0,0,0,.45); z-index: 9998; }
-    .dlg { position:fixed; z-index: 9999; left:50%; top:50%; transform: translate(-50%,-50%);
-      width: min(760px, 100vw); max-height: 100dvh; display:flex; flex-direction:column;
-      background: var(--card-background-color, var(--ha-card-background, #fff)); color: var(--primary-text-color, #212121);
-      font-family: var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif); font-size: 14px;
-      border-radius: var(--ha-dialog-border-radius, 24px); box-shadow: 0 10px 40px rgba(0,0,0,.35); overflow:hidden; }
-    @media (max-width: 600px) { .dlg { width:100vw; height:100dvh; border-radius:0; } }
-    header { display:flex; align-items:center; padding: 14px 18px 6px; gap: 8px; }
-    header h2 { flex:1; margin:0; font-size: 1.3em; font-weight: 500; }
-    .x { border:none; background:transparent; font-size: 22px; cursor:pointer; color: inherit; width:36px; height:36px; border-radius:50%; }
-    .x:hover { background: rgba(127,127,127,.15); }
-    .body { overflow:auto; padding: 4px 18px 12px; flex:1; }
-    footer { display:flex; gap:8px; padding: 10px 18px 14px; border-top: 1px solid var(--divider-color, #e0e0e0); align-items:center; }
+    .bd { position:fixed; inset:0; background: rgba(0,0,0,.5); z-index: 9998; }
+    .dlg { position:fixed; z-index: 9999; left:50%; top:50%; transform: translate(-50%,-50%); --st: var(--secondary-text-color, #727272); --pr: var(--primary-color, #03a9f4); --tx: var(--primary-text-color, #212121);
+      --dv: var(--divider-color, #e0e0e0); --fill: var(--mdc-text-field-fill-color, var(--input-fill-color, rgba(127,127,127,.12))); --bar: var(--sbc-bar-color, var(--pr)); --surf: var(--ha-dialog-surface-background, var(--card-background-color, var(--ha-card-background, #fff)));
+      width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); display:flex; flex-direction:column; background: var(--surf); color: var(--tx);
+      font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif)); font-size: 14px; line-height: 20px; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
+      border-radius: var(--ha-dialog-border-radius, 24px); box-shadow: 0 8px 32px rgba(0,0,0,.4); overflow:hidden; }
+    header { display:flex; align-items:center; padding: 10px 16px 6px 12px; gap: 8px; }
+    header h2 { flex:1; min-width:0; margin:0; font-size: 20px; line-height: 28px; font-weight: 500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .x, .rm { border:none; background:transparent; cursor:pointer; color: inherit; width:48px; height:48px; border-radius:50%; padding:0; flex:none; display:flex; align-items:center; justify-content:center; }
+    .x:hover, .rm:hover { background: color-mix(in srgb, var(--tx) 8%, transparent); }
+    .rm { width:40px; height:40px; color: var(--st); }
+    .rm .mi { width:20px; height:20px; }
+    .body { overflow:auto; padding: 8px 24px 20px; flex:1; scrollbar-width: thin; }
+    footer { display:flex; gap:8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); align-items:center; border-top: 1px solid var(--dv); }
     .sp { flex:1; }
-    button.b { font: inherit; border-radius: 18px; padding: 7px 16px; cursor:pointer; border: 1px solid var(--divider-color, #ccc);
-      background: transparent; color: var(--primary-color, #03a9f4); }
-    button.b:hover { background: color-mix(in srgb, var(--primary-color, #03a9f4) 10%, transparent); }
-    button.b.p { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); border-color: transparent; }
+    button.b { font: inherit; font-weight: 500; height: 40px; border-radius: 20px; padding: 0 16px; cursor:pointer; border: none; background: transparent; color: var(--ha-color-on-primary-normal, var(--pr));
+      display:inline-flex; align-items:center; justify-content:center; gap: 8px; white-space:nowrap; }
+    button.b:hover { background: color-mix(in srgb, var(--pr) 12%, transparent); }
+    button.b .mi { width:20px; height:20px; margin-left: -4px; }
+    button.b.p { background: var(--ha-color-fill-primary-loud-resting, var(--pr)); color: var(--ha-color-on-primary-loud, var(--text-primary-color, #fff)); padding: 0 20px; }
+    button.b.p:hover { background: var(--ha-color-fill-primary-loud-hover, color-mix(in srgb, var(--pr) 88%, black)); }
     button.b.p:disabled { opacity:.5; cursor: default; }
     button.b.d { color: var(--error-color, #db4437); }
-    label.f { display:flex; flex-direction:column; gap:4px; font-size: .85em; color: var(--secondary-text-color, #727272); margin: 6px 0 10px; }
-    input, select { font: inherit; font-size: 14px; color: var(--primary-text-color, #212121); background: var(--input-fill-color, rgba(127,127,127,.08));
-      border: 1px solid var(--divider-color, #ccc); border-radius: 8px; padding: 7px 9px; min-width:0; }
-    input:focus, select:focus { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: -1px; }
-    .seg { display:inline-flex; border: 1px solid var(--divider-color, #ccc); border-radius: 18px; overflow:hidden; margin-bottom: 6px; flex-wrap: wrap; }
-    .seg button { font: inherit; border:none; background:transparent; color: inherit; padding: 6px 14px; cursor:pointer; }
-    .seg button + button { border-left: 1px solid var(--divider-color, #ccc); }
-    .seg button.on { background: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
-    .hint { font-size: .78em; color: var(--secondary-text-color, #727272); margin: 2px 0 8px; }
-    .grid { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
-    .gh, .gb { display:grid; grid-template-columns: 38px repeat(var(--n), 1fr); gap: 4px; }
-    .ch { text-align:center; font-size:.85em; font-weight:500; padding: 2px 0 4px; }
+    button.b.d:hover { background: color-mix(in srgb, var(--error-color, #db4437) 12%, transparent); }
+    button:focus-visible { outline: 2px solid var(--pr); outline-offset: 2px; }
+    input, select { font: inherit; font-size: 14px; color: var(--tx); background-color: var(--fill); height: 40px; border: none; border-bottom: 1px solid color-mix(in srgb, var(--tx) 45%, transparent);
+      border-radius: 4px 4px 0 0; padding: 0 12px; min-width:0; outline: none; margin: 0; }
+    input::placeholder { color: var(--st); opacity: 1; }
+    input:focus, select:focus { border-bottom: 2px solid var(--pr); }
+    select { appearance: none; -webkit-appearance: none; padding-right: 26px; text-overflow: ellipsis; cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23888' d='M7,10L12,15L17,10H7Z'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 6px center; background-size: 22px; }
+    option { background: var(--surf); color: var(--tx); }
+    label.f { position:relative; display:block; }
+    label.f > span { position:absolute; left:16px; right:12px; top:8px; font-size: 12px; line-height: 16px; color: var(--st); pointer-events:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    label.f:focus-within > span { color: var(--pr); }
+    label.f > input { width:100%; height:56px; padding: 22px 16px 6px; font-size: 16px; }
+    label.f > em { position:absolute; right:16px; bottom:9px; font-style: normal; color: var(--st); pointer-events:none; }
+    label.f.u > input { padding-right: 48px; }
+    label.tf { width: 128px; }
+    #kind + label.f { margin-top: 16px; }
+    label.f + .seg, label.f + #rule { margin-top: 16px; }
+    .seg { display:flex; gap: 4px; padding: 4px; border-radius: 12px; background: color-mix(in srgb, var(--tx) 7%, transparent); }
+    .seg button { flex:1 1 auto; font: inherit; font-weight: 500; border:none; background:transparent; color: var(--st); height: 32px; padding: 0 12px; border-radius: 8px; cursor:pointer; white-space:nowrap; }
+    .seg button:hover { background: color-mix(in srgb, var(--tx) 6%, transparent); }
+    .seg button.on { background: var(--ha-color-fill-primary-loud-resting, var(--pr)); color: var(--ha-color-on-primary-loud, var(--text-primary-color, #fff)); }
+    .hint { font-size: 12px; line-height: 16px; color: var(--st); margin: 8px 0; }
+    .grid { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; margin-top: 12px; }
+    .gh, .gb { display:grid; grid-template-columns: 40px repeat(var(--n), minmax(0,1fr)); gap: 4px; }
+    .gb { padding-bottom: 6px; }
+    .ch { text-align:center; font-size: 12px; font-weight:500; color: var(--st); padding: 0 0 6px; }
+    .ch.td { color: var(--pr); }
     .tc { position:relative; }
-    .hl { position:absolute; right:4px; font-size: 10px; color: var(--secondary-text-color, #727272); transform: translateY(-50%); }
-    .col { position:relative; border-radius: 6px; touch-action: pan-y; cursor: crosshair;
-      background-color: color-mix(in srgb, var(--primary-text-color, #000) 4%, transparent);
-      background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--h) - 1px), color-mix(in srgb, var(--primary-text-color, #000) 10%, transparent) calc(var(--h) - 1px), color-mix(in srgb, var(--primary-text-color, #000) 10%, transparent) var(--h)); }
-    .col .bar { position:absolute; left:3px; right:3px; border-radius: 6px; cursor: grab; overflow:hidden;
-      background: var(--sbc-bar-color, var(--primary-color, #03a9f4)); color: var(--text-primary-color, #fff);
-      box-shadow: 0 1px 3px rgba(0,0,0,.25); font-size: 11px; line-height: 1.2; padding: 2px 4px; }
-    .col .bar.c { background: repeating-linear-gradient(45deg, var(--sbc-bar-color, var(--primary-color, #03a9f4)) 0 6px, color-mix(in srgb, var(--sbc-bar-color, var(--primary-color, #03a9f4)) 70%, white) 6px 12px); }
+    .hl { position:absolute; right:6px; font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; color: var(--st); transform: translateY(-50%); }
+    .col { position:relative; border-radius: 8px; touch-action: pan-y; cursor: crosshair; --cb: color-mix(in srgb, var(--tx) 4%, transparent); --cl: color-mix(in srgb, var(--tx) 9%, transparent);
+      background-color: var(--cb); background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--h) - 1px), var(--cl) calc(var(--h) - 1px), var(--cl) var(--h)); }
+    .col.td { --cb: color-mix(in srgb, var(--pr) 9%, transparent); }
+    .col .bar { position:absolute; left:3px; right:3px; border-radius: 6px; cursor: grab; overflow:hidden; background: var(--bar); color: var(--text-primary-color, #fff);
+      font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+    .col .bar.c { background: repeating-linear-gradient(45deg, var(--bar) 0 6px, color-mix(in srgb, var(--bar) 80%, white) 6px 12px); }
     .col .bar.skipd { opacity: .45; filter: grayscale(1); }
-    .panel .note2 { font-size:.8em; color: var(--secondary-text-color, #727272); }
-    .col .bar.sel { outline: 2px solid var(--primary-text-color, #000); outline-offset: 1px; }
-    .col .bar::before, .col .bar::after { content:''; position:absolute; left:30%; right:30%; height:3px; border-radius:2px; background: rgba(255,255,255,.7); }
+    .col .bar.sel { box-shadow: 0 0 0 2px var(--surf), 0 0 0 4px var(--bar); z-index: 1; overflow: visible; }
+    .col .bar::before, .col .bar::after { content:''; position:absolute; left:50%; width: 20px; max-width: 40%; transform: translateX(-50%); height:3px; border-radius:2px; background: currentColor; opacity: .55; }
     .col .bar::before { top:2px; } .col .bar::after { bottom:2px; }
-    .col .bar span { display:block; padding-top: 3px; white-space:nowrap; overflow:hidden; text-overflow: ellipsis; }
-    .col .bar.pt { height: 18px; left: 3px; right: auto; min-width: 58px; border-radius: 9px; padding: 0 8px 0 18px; display:flex; align-items:center; }
-    .col .bar.pt::before { left: 6px; right: auto; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+    .col .bar span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; white-space:nowrap; overflow:hidden; pointer-events:none; }
+    .col .bar.sm::before, .col .bar.sm::after { display:none; }
+    .col .bar.pt { height: 18px; left: 3px; right: auto; border-radius: 9px; padding: 0 10px 0 18px; display:flex; align-items:center; }
+    .col .bar.pt::before { left: 6px; top: 6px; width: 6px; height: 6px; max-width:none; transform:none; border-radius: 50%; opacity:1; }
     .col .bar.pt::after { display: none; }
-    .col .bar.pt span { padding: 0; }
-    .col .now { position:absolute; left:0; right:0; height:2px; background: var(--error-color, #db4437); pointer-events:none; }
-    .panel { margin: 10px 0 4px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, transparent);
-      display:flex; flex-wrap:wrap; gap: 8px 12px; align-items:center; }
-    .panel label { display:flex; align-items:center; gap:6px; font-size:.9em; }
-    .panel .note { flex-basis:100%; font-size:.8em; color: var(--secondary-text-color, #727272); margin-top: -4px; }
-    .panel .devs, .panel .add { flex-basis:100%; margin-top: 0; }
-    .panel .own { flex-basis:100%; cursor:pointer; }
-    .seg.sm { margin: 0; } .seg.sm button { padding: 4px 10px; font-size: .9em; }
-    .devs.np { grid-template-columns: minmax(0,1.3fr) minmax(0,2fr) 32px; }
-    h3 { font-size: 1em; font-weight: 500; margin: 16px 0 6px; }
-    .devs { display:grid; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) 32px; gap: 6px 8px; align-items:center; }
-    .devs .hd { font-size: .78em; color: var(--secondary-text-color, #727272); }
-    .dn { min-width:0; } .dn div { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .dn small { color: var(--secondary-text-color, #727272); font-size: .75em; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .act { display:flex; gap:4px; min-width:0; } .act select { flex:1; } .act input { width: 70px; flex:none; }
-    .rm { border:none; background:transparent; color: var(--secondary-text-color, #727272); font-size:18px; cursor:pointer; border-radius:50%; width:32px; height:32px; }
-    .rm:hover { background: rgba(127,127,127,.15); }
-    .add { margin-top: 8px; width: 100%; }
-    .pick { position: relative; flex-basis: 100%; }
-    .sug { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; max-height: min(260px, 45dvh); overflow: auto; margin-top: 2px;
-      background: var(--card-background-color, var(--ha-card-background, #fff)); border: 1px solid var(--divider-color, #ccc);
-      border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+    .col .bar.pt span { position:static; }
+    .col .now { position:absolute; left:0; right:0; height:2px; background: var(--error-color, #db4437); pointer-events:none; z-index: 2; }
+    .panel, .box { margin-top: 12px; padding: 16px; border-radius: 12px; border: 1px solid var(--dv); }
+    .panel { display:flex; flex-wrap:wrap; gap: 12px; align-items:center; }
+    .panel .note2 { font-size: 12px; color: var(--st); }
+    .panel .own, .panel .seg, .panel .devs, .panel .pick { flex: 1 1 100%; }
+    .panel .own { padding: 0; }
+    .panel .acts { display:flex; flex-wrap:wrap; margin-left: auto; }
+    h3 { font-size: 16px; line-height: 24px; font-weight: 500; margin: 24px 0 8px; }
+    .own { display:flex; align-items:center; gap: 16px; cursor:pointer; }
+    .own > span:first-child { flex:1; min-width:0; }
+    .own small { display:block; font-size: 12px; line-height: 16px; color: var(--st); margin-top: 2px; }
+    #dep, .hold { margin-top: 16px; }
+    .devs { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr) minmax(0,1.25fr) 40px; gap: 8px 12px; align-items:center; }
+    .devs.np { grid-template-columns: minmax(0,1.3fr) minmax(0,2fr) 40px; }
+    .devs.cs { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+    .devs .hd { font-size: 12px; line-height: 16px; color: var(--st); }
+    .box > .devs + .pick:not(.first) { margin-top: 12px; }
+    .dn { min-width:0; min-height: 40px; display:flex; align-items:center; gap: 12px; }
+    .dn ha-icon { flex:none; width:24px; height:24px; --mdc-icon-size: 24px; color: var(--st); }
+    .dt { min-width:0; flex:1; }
+    .dt div, .dt small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
+    .dt small { color: var(--st); font-size: 12px; line-height: 16px; }
+    .act { display:flex; align-items:center; gap:8px; min-width:0; } .act select { flex:1; } .act input { width: 58px; flex:none; padding: 0 4px 0 8px; } .act input:not([type=number]) { width: 50%; }
+    .act small { color: var(--st); margin-left: -4px; }
+    .add { width: 100%; }
+    .pick { position: relative; }
+    .sug { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; max-height: min(288px, 45dvh); overflow: auto; margin-top: 4px; padding: 4px 0; scrollbar-width: thin;
+      background: var(--surf); border: 1px solid var(--dv); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.3); }
     .sug[hidden] { display: none; }
-    .sug .o { padding: 7px 10px; cursor: pointer; }
-    .sug .o + .o { border-top: 1px solid color-mix(in srgb, var(--divider-color, #ccc) 50%, transparent); }
-    .sug .o:hover { background: color-mix(in srgb, var(--primary-color, #03a9f4) 12%, transparent); }
-    .sug .o small { display: block; font-size: .75em; color: var(--secondary-text-color, #727272); }
-    .sug .o.none { color: var(--secondary-text-color, #727272); cursor: default; }
-    .err { color: var(--error-color, #db4437); font-size: .9em; min-height: 1.2em; margin-top: 8px; }
-    .rsen { display:flex; align-items:center; gap: 10px; }
+    .sug .o { display:flex; align-items:center; gap: 16px; min-height: 48px; padding: 4px 16px; cursor: pointer; }
+    .sug .o ha-icon { flex:none; width:24px; height:24px; --mdc-icon-size: 24px; color: var(--st); }
+    .sug .o:hover { background: color-mix(in srgb, var(--tx) 7%, transparent); }
+    .sug .o.none { color: var(--st); cursor: default; }
+    .err { position:relative; margin: 0 24px 12px; padding: 10px 16px; border-radius: 8px; color: var(--tx); overflow-wrap: anywhere; }
+    .err::before { content:''; position:absolute; inset:0; border-radius: inherit; background: var(--error-color, #db4437); opacity: .16; pointer-events:none; }
+    .err:empty { display:none; }
+    .rsen { display:flex; align-items:center; gap: 12px; }
     .rsen .dn { flex: 1; }
     .rsen b { font-weight: 500; white-space: nowrap; }
-    .rth { display:flex; flex-wrap:wrap; gap: 8px 24px; margin-bottom: 10px; }
-    .rth label { display:flex; align-items:center; gap: 8px; }
-    .rth input[type=number] { width: 90px; }
+    .rth { display:flex; flex-wrap:wrap; gap: 12px; }
+    #rule .rth label.u { flex: 1 1 140px; }
+    #rule .own { margin-top: 16px; }
+    #rule .own + .rth { margin-top: 12px; }
+    .dcase { margin-top: 12px; padding: 8px 16px 12px; border: 1px solid var(--dv); border-radius: 12px; }
+    .dcase.cur { border-color: var(--pr); }
+    .dch { display:flex; align-items:center; gap: 8px; min-height: 40px; margin-right: -8px; }
+    .dch b { flex:1; min-width:0; font-weight: 500; overflow-wrap: anywhere; }
+    .dch small { font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 10px; color: var(--pr); background: color-mix(in srgb, var(--pr) 18%, transparent); }
+    .dadd { display:flex; align-items:center; gap: 8px; margin-top: 12px; }
+    .dadd select, .dadd input { flex:1; }
+    #dep > .rsen, #dep > .pick { margin-top: 12px; }
     @media (max-width: 600px) {
-      .devs { grid-template-columns: minmax(0,1fr) 32px; grid-auto-flow: row dense; }
+      .dlg { width:100vw; height:100dvh; max-height:none; border-radius:0; padding-top: env(safe-area-inset-top, 0px); }
+      header { padding-left: 4px; }
+      .body { padding: 8px 16px 20px; }
+      .err { margin: 0 16px 12px; }
+      footer { padding-left: 8px; padding-right: 16px; }
+      .seg button { padding: 0 8px; }
+      label.tf { flex: 1 1 100px; width: auto; }
+      .box, .panel { padding: 12px; }
+      .panel .acts { margin-left: -8px; }
+      .devs, .devs.np { grid-template-columns: minmax(0,1fr) 40px; grid-auto-flow: row dense; gap: 8px; }
       .devs .hd { display:none; }
-      .devs .dn, .devs .act { grid-column: 1 / 2; }
-      .devs .dn { margin-top: 6px; }
-      .devs .act::before { content: attr(data-l); font-size:.75em; color: var(--secondary-text-color, #727272); min-width: 70px; align-self:center; }
-      .devs .rm { grid-column: 2 / 3; grid-row: span 3; align-self: start; margin-top: 6px; }
-      .devs.np { grid-template-columns: minmax(0,1fr) 32px; }
-      .devs.np .rm { grid-row: span 2; }
+      .devs .act { grid-column: 1 / 3; }
+      .devs .act + .rm { grid-column: 2; grid-row: auto; }
+      .devs .dn { grid-column: 1 / 2; }
+      .devs .dn ~ .dn { margin-top: 8px; }
+      .devs .act::before { content: attr(data-l); font-size: 12px; color: var(--st); width: 72px; flex:none; }
       .devs.cs { grid-template-columns: minmax(0,1fr); }
+      .devs.cs .act, .devs.cs .dn { grid-column: 1; }
       .devs.cs .act::before { content: none; }
     }
   `;
@@ -872,8 +960,11 @@
       // inherit HA theme variables from the card
       const cs = getComputedStyle(card);
       ['--primary-color', '--primary-text-color', '--secondary-text-color', '--card-background-color', '--ha-card-background',
-        '--divider-color', '--error-color', '--text-primary-color', '--disabled-color', '--input-fill-color', '--sbc-bar-color']
+        '--divider-color', '--error-color', '--text-primary-color', '--input-fill-color', '--mdc-text-field-fill-color', '--sbc-bar-color',
+        '--ha-dialog-surface-background', '--ha-dialog-border-radius', '--ha-font-family-body', '--ha-color-on-primary-normal', '--ha-color-on-primary-loud',
+        '--ha-color-fill-primary-loud-resting', '--ha-color-fill-primary-loud-hover']
         .forEach((v) => { const val = cs.getPropertyValue(v); if (val) this.host.style.setProperty(v, val.trim()); });
+      this.host.style.colorScheme = card._dark() ? 'dark' : 'light';
       document.body.appendChild(this.host);
       this._onKey = (e) => { if (e.key === 'Escape') this.tryClose(); };
       window.addEventListener('keydown', this._onKey);
@@ -883,6 +974,16 @@
     t(k, vars) { return this.card.t(k, vars); }
     get hass() { return this.card._hass; }
     ename(eid) { const s = this.hass && this.hass.states[eid]; return (s && s.attributes.friendly_name) || eid || ''; }
+
+    /** row with icon, name and entity id */
+    devHtml(eid, name, id = true) {
+      return `<div class="dn">${eid ? iconHtml(this.hass, eid) : ''}<div class="dt"><div>${esc(name || this.ename(eid))}</div>${id ? `<small>${esc(eid)}</small>` : ''}</div></div>`;
+    }
+    rowName(d) { return d.entity ? this.ename(d.entity) : this.specLabel('', d.start || d.end || { type: 'raw', action: {} }); }
+    /** setting with title, description and a switch */
+    switchHtml(id, on, title, text, cls = '') {
+      return `<label class="own ${cls}"><span>${esc(this.t(title))}${text ? `<small>${esc(this.t(text))}</small>` : ''}</span><span class="sw"><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i></i></span></label>`;
+    }
 
     state() { return JSON.stringify({ n: this.plan.name, d: this.plan.days, v: this.plan.devices, h: this.plan.hold !== false, r: this.plan.rule || null, p: this.plan.dep || null }); }
     dirty() { return this.state() !== this.orig; }
@@ -916,23 +1017,22 @@
         <style>${EDITOR_CSS}</style>
         <div class="bd"></div>
         <div class="dlg" role="dialog" aria-modal="true">
-          <header><h2>${t(rule ? (this.isNew ? 'new_rule' : 'edit_rule') : (this.isNew ? 'new_plan' : 'edit_plan'))}</h2><button class="x" id="x" aria-label="${t('cancel')}">×</button></header>
+          <header><button class="x" id="x" aria-label="${t('cancel')}">${svg('close')}</button><h2>${t(rule ? (this.isNew ? 'new_rule' : 'edit_rule') : (this.isNew ? 'new_plan' : 'edit_plan'))}</h2></header>
           <div class="body">
             ${this.isNew ? `<div class="seg" id="kind">${['plan', 'rule'].map((k) => `<button data-k="${k}" class="${(k === 'rule') === !!rule ? 'on' : ''}">${t('kind_' + k)}</button>`).join('')}</div>` : ''}
-            <label class="f">${t('name')}<input id="name" placeholder="${t(rule ? 'rule_name_ph' : 'name_ph')}" value="${esc(this.plan.name)}"></label>
+            <label class="f"><span>${t('name')}</span><input id="name" autocomplete="off" placeholder="${t(rule ? 'rule_name_ph' : 'name_ph')}" value="${esc(this.plan.name)}"></label>
             ${rule ? '<div id="rule"></div>' : `<div class="seg" id="mode">
               ${['daily', 'week', 'single'].map((m) => `<button data-m="${m}" class="${this.mode === m ? 'on' : ''}">${t('mode_' + m)}</button>`).join('')}
             </div>
-            <div class="hint">${t(window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 'hint_touch' : 'hint')}</div>
             <div id="grid"></div>
+            <div class="hint">${t(window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 'hint_touch' : 'hint')}</div>
             <div id="panel"></div>`}
             <h3>${t('devices')}</h3>
             <div id="devices"></div>
             ${rule ? '' : '<div id="dep"></div>'}
-            ${rule ? `<div class="hint">${t('rule_hint')}</div>` : `<label class="own hold"><input type="checkbox" id="hold" ${this.plan.hold !== false ? 'checked' : ''}> ${t('hold')}</label>
-            <div class="hint">${t('hold_hint')}</div>`}
-            <div class="err" id="err"></div>
+            ${rule ? `<div class="hint">${t('rule_hint')}</div>` : this.switchHtml('hold', this.plan.hold !== false, 'hold', 'hold_hint', 'hold')}
           </div>
+          <div class="err" id="err" role="alert"></div>
           <footer>
             ${this.isNew ? '' : `<button class="b d" id="del">${t(rule ? 'delete_rule' : 'delete_plan')}</button>`}
             <span class="sp"></span>
@@ -984,15 +1084,14 @@
       const tv = (m) => (m == null ? '' : m2t(m).slice(0, 5));
       el.innerHTML = `
         <h3>${t('sensor')}</h3>
-        ${r.sensor ? `<div class="rsen"><div class="dn"><div>${esc(this.ename(r.sensor))}</div><small>${esc(r.sensor)}</small></div>
+        ${r.sensor ? `<div class="rsen">${this.devHtml(r.sensor)}
           <b>${esc(this.card._sensorText(r.sensor))}</b><button class="b" id="rchg">${t('change')}</button></div>` : this.pickerHtml('rsens', 'add_sensor')}
         <h3>${t('rule_when')}</h3>
         <div class="rth">
-          ${['on', 'off'].map((k) => `<label><span id="rl${k}"></span><input type="number" step="any" id="r${k}" value="${esc(r[k])}"> ${unit}</label>`).join('')}
+          ${['on', 'off'].map((k) => `<label class="f u"><span id="rl${k}"></span><input type="number" step="any" id="r${k}" value="${esc(r[k])}"><em>${unit}</em></label>`).join('')}
         </div>
-        <label class="own"><input type="checkbox" id="rwin" ${win ? 'checked' : ''}> ${t('rule_window')}</label>
-        ${win ? `<div class="rth" style="margin-top:8px"><label>${t('from')} <input type="time" id="rfrom" value="${tv(r.from)}"></label><label>${t('to')} <input type="time" id="rto" value="${tv(r.to)}"></label></div>
-          <div class="hint">${t('rule_window_hint')}</div>` : ''}`;
+        ${this.switchHtml('rwin', win, 'rule_window', 'rule_window_hint')}
+        ${win ? `<div class="rth"><label class="f tf"><span>${t('from')}</span><input type="time" id="rfrom" value="${tv(r.from)}"></label><label class="f tf"><span>${t('to')}</span><input type="time" id="rto" value="${tv(r.to)}"></label></div>` : ''}`;
       const $ = (id) => this.root.getElementById(id);
       // the direction follows from the two values
       const labels = () => {
@@ -1033,13 +1132,13 @@
       const today = (now.getDay() + 6) % 7;
       const nowM = now.getHours() * 60 + now.getMinutes();
       const hours = [];
-      for (let h = 1; h < 24; h++) if (H >= 18 || h % 2 === 0) hours.push(`<div class="hl" style="top:${h * H}px">${String(h).padStart(2, '0')}</div>`);
+      for (let h = 1; h < 24; h++) if (H >= 18 || h % 2 === 0) hours.push(`<div class="hl" style="top:${h * H}px">${String(h).padStart(2, '0')}:00</div>`);
       this.root.getElementById('grid').innerHTML = `
         <div class="grid" style="--h:${H}px;--n:${gs.length}">
-          <div class="gh"><div></div>${gs.map((g) => `<div class="ch">${esc(this.colLabel(g))}</div>`).join('')}</div>
+          <div class="gh"><div></div>${gs.map((g) => `<div class="ch${gs.length > 1 && g.includes(today) ? ' td' : ''}">${esc(this.colLabel(g))}</div>`).join('')}</div>
           <div class="gb">
             <div class="tc" style="height:${24 * H}px">${hours.join('')}</div>
-            ${gs.map((g, ci) => `<div class="col" data-col="${ci}" style="height:${24 * H}px">${this.colHtml(ci)}${g.includes(today) ? `<div class="now" style="top:${(nowM / 60) * H}px"></div>` : ''}</div>`).join('')}
+            ${gs.map((g, ci) => `<div class="col${gs.length > 1 && g.includes(today) ? ' td' : ''}" data-col="${ci}" style="height:${24 * H}px">${this.colHtml(ci)}${g.includes(today) ? `<div class="now" style="top:${(nowM / 60) * H}px"></div>` : ''}</div>`).join('')}
           </div>
         </div>`;
     }
@@ -1051,7 +1150,7 @@
         const cls = `${b.custom ? ' c' : ''}${b.from ? ' skipd' : ''}${sel ? ' sel' : ''}`;
         if (b.pt) return `<div class="bar pt${cls}" data-i="${i}" style="top:${(b.s / 60) * H - 9}px"><span>${fmt(b.s)}</span></div>`;
         const h = ((b.e - b.s) / 60) * H;
-        return `<div class="bar${cls}" data-i="${i}" style="top:${(b.s / 60) * H}px;height:${h}px">${h >= 16 ? `<span>${fmt(b.s)}–${fmt(b.e)}</span>` : ''}</div>`;
+        return `<div class="bar${cls}${h < 30 ? ' sm' : ''}" data-i="${i}" style="top:${(b.s / 60) * H}px;height:${h}px">${h >= 16 ? `<span>${this.mode === 'single' && window.innerWidth < 600 ? fmt(b.s) : `${fmt(b.s)}–${fmt(b.e)}`}</span>` : ''}</div>`;
       }).join('');
     }
 
@@ -1166,6 +1265,9 @@
         this.commitCol(ci);
         this.renderGrid();
         this.renderPanel();
+        // tap on a bar: bring its details into view
+        const pn = this.sel && !op.moved && op.kind !== 'new' && this.root.querySelector('.panel');
+        if (pn) requestAnimationFrame(() => pn.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
       };
       col.addEventListener('pointermove', move);
       col.addEventListener('pointerup', up);
@@ -1186,23 +1288,22 @@
       };
       const rows = b.custom ? this.customRows(b) : [];
       const rowHtml = rows.map((d, i) => `
-        <div class="dn"><div>${esc(d.entity ? this.ename(d.entity) : this.specLabel('', d.start || d.end || { type: 'raw', action: {} }))}</div><small>${esc(d.entity)}</small></div>
+        ${this.devHtml(d.entity, this.rowName(d))}
         ${this.actCell(d, i, 'start')}
         ${b.pt ? '' : this.actCell(d, i, 'end')}
-        <button class="rm" data-rm="${i}" title="×">×</button>`).join('');
+        <button class="rm" data-rm="${i}" title="${esc(this.t('remove'))}" aria-label="${esc(this.t('remove'))}">${svg('close')}</button>`).join('');
       el.innerHTML = `<div class="panel">
           <div class="seg sm" id="pkind"><button data-k="r" class="${b.pt ? '' : 'on'}">${t('kind_range')}</button><button data-k="p" class="${b.pt ? 'on' : ''}">${t('kind_point')}</button></div>
           ${b.pt
-            ? `<label>${t('at')} <input type="time" id="ps" step="300" value="${fmt(b.s)}"></label>`
-            : `<label>${t('from')} <input type="time" id="ps" step="300" value="${fmt(b.s)}"></label>
-               <label>${t('to')} <input type="time" id="pe" step="300" value="${b.e >= 1440 ? '00:00' : fmt(b.e)}"></label>`}
-          <button class="b d" id="pdel">${t('delete_bar')}</button>
-          ${this.mode !== 'daily' ? `<button class="b" id="pcopy">${t('copy_day')}</button>` : ''}
+            ? `<label class="f tf"><span>${t('at')}</span><input type="time" id="ps" step="300" value="${fmt(b.s)}"></label>`
+            : `<label class="f tf"><span>${t('from')}</span><input type="time" id="ps" step="300" value="${fmt(b.s)}"></label>
+               <label class="f tf"><span>${t('to')}</span><input type="time" id="pe" step="300" value="${b.e >= 1440 ? '00:00' : fmt(b.e)}"></label>`}
+          <div class="acts">${this.mode !== 'daily' ? `<button class="b" id="pcopy">${svg('copy')}${t('copy_day')}</button>` : ''}
+          <button class="b d" id="pdel">${svg('del')}${t('delete_bar')}</button></div>
           ${this.card._config.allow_skip || b.from ? `<div class="seg sm" id="pskip">${[['on', 'bar_active'], ['once', 'bar_once'], ['off', 'bar_off']].map(([x, k]) => `<button data-x="${x}" class="${(!b.from ? 'on' : b.from >= OFF_DATE ? 'off' : 'once') === x ? 'on' : ''}">${t(k)}</button>`).join('')}</div>
             ${b.from && b.from < OFF_DATE ? `<span class="note2">${esc(this.t('bar_back', { d: this.card.fmtDate(b.from) }))}</span>` : ''}` : ''}
-          <label class="own"><input type="checkbox" id="pown" ${b.custom ? 'checked' : ''}> ${t('own_actions')}</label>
-          ${b.custom ? `<div class="note">${t('own_hint')}</div>
-            <div class="devs${b.pt ? ' np' : ''}" id="pdevs">${rowHtml}</div>
+          ${this.switchHtml('pown', !!b.custom, 'own_actions', b.custom ? 'own_hint' : '')}
+          ${b.custom ? `<div class="devs${b.pt ? ' np' : ''}" id="pdevs">${rowHtml}</div>
             ${this.pickerHtml('padd')}` : ''}
         </div>`;
       const $ = (id) => this.root.getElementById(id);
@@ -1342,7 +1443,7 @@
       if (def && def.field) {
         val = def.text
           ? `<input data-v="${idx}:${which}" value="${esc(spec.value)}">`
-          : `<input type="number" data-v="${idx}:${which}" value="${esc(spec.value)}" ${def.min != null ? `min="${def.min}"` : ''} ${def.max != null ? `max="${def.max}"` : ''} step="${def.step || 'any'}" title="${esc(def.unit || '')}">`;
+          : `<input type="number" data-v="${idx}:${which}" value="${esc(spec.value)}" ${def.min != null ? `min="${def.min}"` : ''} ${def.max != null ? `max="${def.max}"` : ''} step="${def.step || 'any'}">${def.unit ? `<small>${esc(def.unit)}</small>` : ''}`;
       }
       return `<div class="act" data-l="${esc(this.t(this.actLabel(which)))}"><select data-s="${idx}:${which}">${opts.join('')}</select>${val}</div>`;
     }
@@ -1353,18 +1454,18 @@
       const devs = this.plan.devices;
       const dep = !this.plan.rule && !!this.plan.dep;
       const rows = devs.map((d, i) => `
-        <div class="dn"><div>${esc(d.entity ? this.ename(d.entity) : this.specLabel('', d.start || d.end || { type: 'raw', action: {} }))}</div><small>${esc(d.entity)}</small></div>
+        ${this.devHtml(d.entity, this.rowName(d))}
         ${dep ? '' : this.actCell(d, i, 'start')}
         ${this.actCell(d, i, 'end')}
-        <button class="rm" data-rm="${i}" title="×">×</button>`).join('');
+        <button class="rm" data-rm="${i}" title="${esc(this.t('remove'))}" aria-label="${esc(this.t('remove'))}">${svg('close')}</button>`).join('');
       const states = (this.hass && this.hass.states) || {};
       const used = new Set(devs.map((d) => d.entity));
       el.innerHTML = `
-        <div class="devs${dep ? ' np' : ''}">
+        <div class="${devs.length ? 'box' : ''}"><div class="devs${dep ? ' np' : ''}">
           ${devs.length ? `<div class="hd">${t('device')}</div>${dep ? '' : `<div class="hd">${t(this.actLabel('start'))}</div>`}<div class="hd">${t(this.actLabel('end'))}</div><div class="hd"></div>` : ''}
           ${rows}
         </div>
-        ${this.pickerHtml('add')}`;
+        ${this.pickerHtml('add')}</div>`;
       this.wireActs(el, (i) => devs[Number(i)], () => this.renderDevices());
       el.querySelectorAll('[data-rm]').forEach((b) => {
         b.onclick = () => {
@@ -1457,15 +1558,14 @@
       }
       const rest = known.list.filter((v) => dep && !listed(v));
       const draft = st && !rest.includes(st.state) && !listed(st.state) && !['unavailable', 'unknown'].includes(st.state) ? st.state : '';
-      el.innerHTML = `<label class="own dep"><input type="checkbox" id="depon" ${dep ? 'checked' : ''}> ${t('dep')}</label>
+      el.innerHTML = `${this.switchHtml('depon', !!dep, 'dep', dep ? 'dep_hint' : 'dep_short', 'dep')}
         ${!dep ? '' : !dep.entity ? this.pickerHtml('depent', 'dep_pick') : `
-        <div class="rsen" style="margin-top:8px"><div class="dn"><div>${esc(this.ename(dep.entity))}</div><small>${esc(dep.entity)}</small></div>
+        <div class="rsen">${this.devHtml(dep.entity)}
           <b>${esc(st ? this.card._stateText(dep.entity, st.state) : this.t('no_value'))}</b><button class="b" id="depchg">${t('change')}</button></div>
-        ${blocks.map((b) => `<div class="dcase${b.cur ? ' cur' : ''}"><div class="dch"><b>${esc(b.title)}</b>${b.cur ? `<small>${t('dep_now')}</small>` : ''}${b.ci == null ? '' : `<button class="rm" data-cx="${b.ci}" title="×">×</button>`}</div>
-          <div class="devs cs">${devs.map((d, di) => (d.entity ? `<div class="dn"><div>${esc(this.ename(d.entity))}</div></div>${this.actCell(b.row(di), `${b.id}_${di}`, 'start')}` : '')).join('')}</div></div>`).join('')}
+        ${blocks.map((b) => `<div class="dcase${b.cur ? ' cur' : ''}"><div class="dch"><b>${esc(b.title)}</b>${b.cur ? `<small>${t('dep_now')}</small>` : ''}${b.ci == null ? '' : `<button class="rm" data-cx="${b.ci}" title="${esc(this.t('remove'))}" aria-label="${esc(this.t('remove'))}">${svg('close')}</button>`}</div>
+          <div class="devs cs">${devs.map((d, di) => (d.entity ? `${this.devHtml(d.entity, '', false)}${this.actCell(b.row(di), `${b.id}_${di}`, 'start')}` : '')).join('')}</div></div>`).join('')}
         ${rest.length ? `<div class="dadd"><select id="depsel"><option value="">${t('dep_add')}</option>${rest.map((v) => `<option value="${esc(v)}">${esc(this.card._stateText(dep.entity, v))}</option>`).join('')}</select></div>` : ''}
-        ${known.complete ? '' : `<div class="dadd"><input id="depval" placeholder="${t('dep_add')}" value="${esc(draft)}"><button class="b" id="depplus">+</button></div>`}
-        <div class="hint">${t('dep_hint')}</div>`}`;
+        ${known.complete ? '' : `<div class="dadd"><input id="depval" placeholder="${t('dep_add')}" value="${esc(draft)}"><button class="rm" id="depplus" aria-label="${t('dep_add')}">${svg('plus')}</button></div>`}`}`;
       const $ = (id) => this.root.getElementById(id);
       $('depon').onchange = (e) => {
         if (e.target.checked) { this.plan.dep = { entity: '', cases: [] }; this.renderDevices(); } else { this.clearDep(); this.renderDevices(); }
@@ -1504,7 +1604,7 @@
       const show = () => {
         const q = inp.value.trim().toLowerCase();
         const list = all.filter((e) => !q || e.toLowerCase().includes(q) || this.ename(e).toLowerCase().includes(q)).slice(0, 100);
-        box.innerHTML = list.map((e) => `<div class="o" data-e="${esc(e)}"><div>${esc(this.ename(e))}</div><small>${esc(e)}</small></div>`).join('')
+        box.innerHTML = list.map((e) => `<div class="o" data-e="${esc(e)}">${iconHtml(this.hass, e)}<div class="dt"><div>${esc(this.ename(e))}</div><small>${esc(e)}</small></div></div>`).join('')
           || `<div class="o none">${esc(this.t('no_match'))}</div>`;
         const opening = box.hidden;
         box.hidden = false;
@@ -1596,6 +1696,7 @@
       if (this._hass) this._render();
     }
 
+    _dark() { const h = this._hass; return !!(h && h.themes && h.themes.darkMode); }
     lang() { return String((this._config && this._config.language) || (this._hass && ((this._hass.locale && this._hass.locale.language) || this._hass.language)) || 'en').slice(0, 2); }
 
     /** 'YYYY-MM-DD' -> 'morgen' / 'Di 30.12.' */
@@ -1672,6 +1773,12 @@
     }
 
     _ename(eid) { const s = this._hass.states[eid]; return (s && s.attributes.friendly_name) || eid; }
+    /** entity whose icon stands for the plan: first device, for rules the sensor */
+    _iconEntity(p) {
+      const d = p.rule ? null : p.devices.find((x) => x.entity);
+      const a = p.days.flat().flatMap((b) => (b.custom && b.custom.start) || []).find((x) => typeof x.entity_id === 'string');
+      return (p.rule && p.rule.sensor) || (d && d.entity) || (a && a.entity_id) || 'schedule.plan';
+    }
     _planName(p) {
       if (p.name) return p.name;
       const names = p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity));
@@ -1755,6 +1862,7 @@
       const nowPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
       const T = this.t('days');
       const lw = this.t('workdays').length > 5 ? '58px' : '48px';
+      const axis = `<div class="axis"><span></span><div class="ticks">${[0, 6, 12, 18, 24].map((h) => `<span style="left:${(h / 24) * 100}%">${h}</span>`).join('')}</div></div>`;
       let body;
       if (this._error) body = `<div class="msg">${esc(this._error)}</div>`;
       else if (!this._plans) body = `<div class="msg">${t('loading')}</div>`;
@@ -1781,8 +1889,8 @@
             : GROUPS[mode].map((g) => track(g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]], p.days[g[0]], g.includes(today), g[0])).join('');
           const devs = p.devices.filter((d) => d.entity).length;
           const status = p.readonly
-            ? `<span class="ro">⚠ ${esc(this.t(p.readonly))}</span>`
-            : p.incomplete ? `<span class="ro">⚠ ${t('rule_incomplete')}</span>`
+            ? `<span class="ro">${svg('alert')} ${esc(this.t(p.readonly))}</span>`
+            : p.incomplete ? `<span class="ro">${svg('alert')} ${t('rule_incomplete')}</span>`
             : !en ? t('paused') : paused ? esc(this.t('paused_until', { d: this.fmtDate(p.pause) })) : esc(p.rule ? this._ename(p.rule.sensor) : this._next(p));
           const menu = canSkip && this._skipOpen === p.key ? `<div class="skm">
               <button class="btn" data-sa="today">${t('skip_today')}</button>
@@ -1791,24 +1899,24 @@
             </div>` : '';
           return `<div class="plan${en && !paused ? '' : ' off'}${compact ? ' cp' : ''}${tap ? ' sk' : ''}${this._busyKey === p.key ? ' busy' : ''}" data-k="${esc(p.key)}">
               <div class="ph">
+                <div class="av">${iconHtml(this._hass, this._iconEntity(p))}</div>
                 <div class="pt"><div class="pn">${esc(this._planName(p))}</div><div class="ps">${p.name && devs ? esc(p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity)).join(', ')) + ' · ' : ''}${status}</div></div>
-                ${canSkip ? `<button class="ic${paused ? ' on' : ''}" data-sk="${esc(p.key)}" title="${t('skip')}" aria-label="${t('skip')}">⏸</button>` : ''}
-                ${c.show_toggle !== false ? `<label class="tg" title="${en ? 'on' : 'off'}"><input type="checkbox" data-tg="${esc(p.key)}" ${en ? 'checked' : ''}><span></span></label>` : ''}
+                ${canSkip ? `<button class="ic${paused ? ' on' : ''}" data-sk="${esc(p.key)}" title="${t('skip')}" aria-label="${t('skip')}">${svg('pause')}</button>` : ''}
+                ${c.show_toggle !== false ? `<label class="tg sw" title="${t(en ? 'on' : 'off')}"><input type="checkbox" data-tg="${esc(p.key)}" aria-label="${esc(this._planName(p))}" ${en ? 'checked' : ''}><i></i></label>` : ''}
               </div>
               ${menu}
               ${rows}
+              ${p.rule ? '' : axis}
               ${p.dep && !p.readonly ? `<div class="sn dp">${esc(this._depText(p))}</div>` : ''}
               ${notes.length ? `<div class="sn">${notes.slice(0, 3).map(esc).join('<br>')}${notes.length > 3 ? ' …' : ''}</div>` : ''}
             </div>`;
         }).join('') : `<div class="msg">${t('no_plans')}</div>`;
       }
-      const ticks = [0, 6, 12, 18, 24].map((h) => `<span style="left:${(h / 24) * 100}%">${h}</span>`).join('');
       this.shadowRoot.innerHTML = `
         <style>${CARD_CSS}</style>
-        <ha-card style="--lw:${lw}">
-          ${title || this._config.show_add ? `<div class="hdr"><h1>${esc(title || '')}</h1>${this._config.show_add && !this._error ? `<button class="btn" id="new">+ ${t('new_plan')}</button>` : ''}</div>` : ''}
-          ${this._plans && this._filtered().some((p) => !p.rule) ? `<div class="axis"><span></span><div class="ticks">${ticks}</div></div>` : ''}
-          ${body}
+        <ha-card style="--lw:${lw};color-scheme:${this._dark() ? 'dark' : 'light'}">
+          ${title || this._config.show_add ? `<div class="hdr"><h1>${esc(title || '')}</h1>${this._config.show_add && !this._error ? `<button class="btn" id="new">${svg('plus')}${t('new_plan')}</button>` : ''}</div>` : ''}
+          <div class="plans">${body}</div>
         </ha-card>`;
       const root = this.shadowRoot;
       const nb = root.getElementById('new');

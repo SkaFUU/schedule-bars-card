@@ -148,7 +148,10 @@ try {
   await click(col.x + col.w / 2, colY(col, 840));
   const pv = await evalJs(`[${ED}.getElementById('ps')?.value, ${ED}.getElementById('pe')?.value]`);
   check('tap opens panel with times', pv[0] === '13:00' && pv[1] === '15:00', pv);
+  await sleep(600);
   await shot('03-selected');
+  const pr = await evalJs(`(() => { const p=${ED}.querySelector('.panel').getBoundingClientRect(); const b=${ED}.querySelector('.body').getBoundingClientRect(); return [Math.round(p.bottom), Math.round(b.bottom)]; })()`);
+  check('tap on a bar scrolls its details into view', pr[0] <= pr[1] + 1, pr);
 
   // panel time edit
   await evalJs(`(() => { const r=${ED}; r.getElementById('pe').value='16:30'; r.getElementById('pe').dispatchEvent(new Event('change')); })()`);
@@ -248,6 +251,7 @@ try {
   await shot('06c-editor-mobile-devices');
   const rmOk = await evalJs(`[...${ED}.querySelectorAll('.devs .rm')].every((b, i) => Math.abs(b.getBoundingClientRect().top - ${ED}.querySelectorAll('.devs .dn')[i].getBoundingClientRect().top) < 12)`);
   check('mobile: remove button next to device name', rmOk);
+  check('no icon without a drawing in the demo', !(await evalJs('window.__missingIcons')), await evalJs('window.__missingIcons'));
 
   // per-card filter: entities pattern + tags
   await viewport(520, 900);
@@ -256,9 +260,10 @@ try {
   check('entities=cover.* shows only blind plans', JSON.stringify(fl) === '["Evening light","Kitchen blind"]', fl);
   await evalJs(`${CARD}.getElementById('new').click()`);
   await sleep(300);
+  await evalJs(`(${ED}).getElementById('add').scrollIntoView({ block: 'center' })`);
   const ai = await rectOf(ED, '#add');
   await click(ai.x + 20, ai.y + ai.h / 2);
-  await sleep(150);
+  await sleep(700);
   const dl = await evalJs(`[...(${ED}).querySelectorAll('.sug [data-e]')].map(o => o.dataset.e)`);
   check('device picker limited to cover.*', JSON.stringify(dl) === '["cover.kitchen_blind"]', dl);
   // real tap on a suggestion adds the device (no datalist, works in mobile apps)
