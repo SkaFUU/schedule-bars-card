@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.9.0';
+  const VERSION = '0.10.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
   // schedules holding single bars with an own start date (skipped once / switched off)
@@ -22,7 +22,7 @@
   const RULE_OFF = 'sbc_rule_off';
   const RULE_END = 'sbc_rule_end';
   const RULE_TAGS = [RULE_OFF, RULE_END, RULE_ON];
-  // start actions that depend on the state of an entity: one schedule per state, with a condition
+  // start / end actions that depend on the state of an entity: one schedule per state, with conditions
   const DEP_TAG = 'sbc_dep';
   // After the end of a schedule with a single time slot the scheduler waits 9 more minutes for unavailable devices,
   // so a start action could run after the end action. A second slot that never does anything prevents this.
@@ -95,8 +95,11 @@
       dep: '„Beim Start“ abhängig von einem Status', dep_pick: 'Status wählen, z. B. Auswahlliste oder Anwesenheit …', dep_other: 'Sonst (alle anderen Werte)',
       remove: 'Entfernen', dep_short: 'Zum Beispiel je nach Auswahlliste oder Anwesenheit etwas anderes schalten.',
       dep_add: 'Wert hinzufügen …', dep_now: 'jetzt', dep_none: 'keine Aktion',
-      dep_hint: 'Die Balken bestimmen, wann geschaltet wird, der Status bestimmt, was. Ändert sich der Status während eines Balkens, wird gleich neu geschaltet. Bei „—“ bleibt das Gerät, wie es ist. „Beim Ende“ läuft immer.',
-      err_dep: 'Bitte einen Status wählen und bei mindestens einem Wert eine Aktion einstellen.',
+      dep_hint: 'Die Balken bestimmen, wann geschaltet wird, der Status bestimmt, was. Ändert sich der Status während eines Balkens, wird gleich neu geschaltet. Bei „—“ bleibt das Gerät, wie es ist.',
+      dep_end: '„Beim Ende“ abhängig von einem Status',
+      dep_end_hint: 'Gilt vom Ende bis zum nächsten Balken: Ändert sich der Status in dieser Zeit, wird gleich neu geschaltet. Ist „Verpasstes Ausschalten nachholen“ aus, zählt nur der Status zur Endzeit. Bei „—“ bleibt das Gerät, wie es ist.',
+      err_dep_end: 'Kein Balken löst „Beim Ende“ aus (nur Zeitpunkte, durchgehende Balken oder eigene Aktionen), der Status hätte keine Wirkung.',
+      err_dep: 'Bitte einen Status wählen und bei mindestens einem Wert eine Aktion einstellen (für „Beim Start“ und „Beim Ende“, wenn beide davon abhängen).',
       err_dep_own: 'Alle Balken haben eigene Aktionen, der Status hätte keine Wirkung. Bitte „abhängig von“ oder die eigenen Aktionen ausschalten.',
       err_rule_oneshot: 'Skripte, Szenen und Taster können in Regeln nicht verwendet werden.',
     },
@@ -153,8 +156,11 @@
       dep: '“At start” depends on a state', dep_pick: 'Choose state, e.g. dropdown or presence …', dep_other: 'Otherwise (all other values)',
       remove: 'Remove', dep_short: 'For example a different action per dropdown value or presence.',
       dep_add: 'Add value …', dep_now: 'now', dep_none: 'no action',
-      dep_hint: 'The bars decide when, the state decides what. If the state changes during a bar, the matching action runs right away. With “—” the device stays as it is. “At end” always runs.',
-      err_dep: 'Please choose a state and set an action for at least one value.',
+      dep_hint: 'The bars decide when, the state decides what. If the state changes during a bar, the matching action runs right away. With “—” the device stays as it is.',
+      dep_end: '“At end” depends on a state',
+      dep_end_hint: 'Applies from the end until the next bar: if the state changes in this time, the matching action runs right away. If “Catch up on missed end actions” is off, only the state at the end time counts. With “—” the device stays as it is.',
+      err_dep_end: 'No bar triggers “At end” (only points in time, adjoining bars or own actions), so the state would have no effect.',
+      err_dep: 'Please choose a state and set an action for at least one value (for “At start” and “At end” if both depend on it).',
       err_dep_own: 'All bars have own actions, so the state would have no effect. Please turn off “depends on” or the own actions.',
       err_rule_oneshot: 'Scripts, scenes and buttons cannot be used in rules.',
     },
@@ -276,6 +282,37 @@
     return [...s].map((d) => DAYS.indexOf(d)).sort((a, b) => a - b);
   };
 
+  // end actions that depend on the state (while reading a plan)
+  const DEP_END = [];
+  /** which actions of a plan depend on the state: dep = {entity, cases, start: false = only the end, end: true} */
+  const depOn = (plan, which) => !!plan.dep && (which === 'start' ? plan.dep.start !== false : !!plan.dep.end);
+  /** uniform shape, so that equal settings are equal objects: rows have an end action only if the end depends on the state */
+  const normDep = (dep) => {
+    const s = dep.start !== false;
+    const e = !!dep.end;
+    delete dep.start;
+    delete dep.end;
+    if (!s) dep.start = false;
+    if (e) dep.end = true;
+    for (const k of dep.cases) {
+      k.devices = k.devices.map((d) => Object.assign({ entity: d.entity, start: (s && d.start) || null }, e ? { end: d.end || null } : {}));
+    }
+    return dep;
+  };
+  /** action lists -> rows {entity, start, end} */
+  const rowsOf = (acts) => {
+    const rows = [];
+    for (const which of ['start', 'end']) {
+      for (const a of acts[which] || []) {
+        const r = decode(a);
+        let row = r.eid ? rows.find((x) => x.entity === r.eid && !x[which]) : null;
+        if (!row) { row = { entity: r.eid, start: null, end: null }; rows.push(row); }
+        row[which] = r.spec;
+      }
+    }
+    return rows;
+  };
+
   function planFromItems(group, today) {
     today = today || todayStr();
     const plan = {
@@ -286,20 +323,23 @@
       hold: !group.items.some((i) => (i.tags || []).includes(NOHOLD_TAG)),
     };
     const isDep = (it) => (it.tags || []).includes(DEP_TAG);
-    let other = []; // start actions for all other states
-    const readDep = (s) => {
+    const other = { start: [], end: [] }; // actions for all other states
+    const depActs = new Map(); // state -> actions
+    const seen = { start: false, end: false };
+    const readDep = (s, phase) => {
       const cs = s.conditions || [];
       const eid = (cs[0] || {}).entity_id;
       const is = cs.length === 1 && cs[0].match_type === 'is';
       if (!eid || cs.some((x) => x.entity_id !== eid || (x.attribute && x.attribute !== 'state') || (!is && x.match_type !== 'not'))
         || (cs.length > 1 && s.condition_type !== 'and') || (plan.dep && plan.dep.entity !== eid)) { plan.readonly = 'ro_cond'; return; }
       if (!plan.dep) plan.dep = { entity: eid, cases: [] };
+      seen[phase] = true;
       for (const x of cs) {
-        let k = plan.dep.cases.find((y) => y.value === String(x.value));
-        if (!k) { k = { value: String(x.value), devices: [] }; plan.dep.cases.push(k); }
-        if (is) k.devices = (s.actions || []).map((a) => { const r = decode(a); return { entity: r.eid, start: r.spec }; });
+        const v = String(x.value);
+        if (!depActs.has(v)) depActs.set(v, { start: [], end: [] });
+        if (is) depActs.get(v)[phase] = s.actions || [];
       }
-      if (!is) other = s.actions || [];
+      if (!is) other[phase] = s.actions || [];
     };
     const isBar = (it) => (it.tags || []).includes(BAR_TAG);
     // whole plan paused: start date of the normal schedules lies in the future
@@ -324,20 +364,21 @@
         const bars = [];
         const ends = [];
         for (const s of slots) {
-          if (isDep(it) && isGuard(s)) continue;
-          if (isDep(it)) readDep(s);
+          if (group.tag && isGuard(s)) continue;
+          const range = s.stop && !(group.tag && isHold(s)) && !(legacy && isOffLike(s.actions || []));
+          if (isDep(it)) readDep(s, range ? 'start' : 'end');
           else if (s.conditions && s.conditions.length) plan.readonly = 'ro_cond';
           const a = t2m(s.start);
           const b = s.stop ? t2m(s.stop) : null;
           if (a == null || (s.stop && b == null)) { plan.readonly = 'ro_time'; continue; }
           const acts = s.actions || [];
-          if (s.stop && !(group.tag && isHold(s)) && !(legacy && isOffLike(acts))) {
+          if (range) {
             let e = b;
             if (e === 0) e = 1440;
             if (e <= a) { plan.readonly = 'ro_time'; continue; }
             bars.push(Object.assign({ s: a, e, start: isDep(it) ? null : acts }, e - a === 1 ? { pt: true } : {}, isDep(it) ? { dep: true } : {}));
           } else {
-            ends.push({ m: a, acts });
+            ends.push({ m: a, acts: isDep(it) ? DEP_END : acts });
           }
         }
         for (const d of expandDays(it.weekdays)) {
@@ -346,7 +387,11 @@
             if (x.dep && days[d].some((y) => y.dep && y.s === x.s && y.e === x.e)) continue;
             days[d].push(Object.assign({}, x));
           }
-          for (const en of ends) dayEnds[d].set(en.m, en.acts);
+          for (const en of ends) {
+            const old = dayEnds[d].get(en.m);
+            if (old && (old === DEP_END) !== (en.acts === DEP_END)) plan.readonly = 'ro_cond';
+            dayEnds[d].set(en.m, en.acts);
+          }
         }
       }
       // attach end actions (null = adjacent to next bar, inherits plan default)
@@ -368,13 +413,19 @@
       bars.forEach((bar, i) => { if (bars[i - 1] && bars[i - 1].e > bar.s) plan.readonly = 'ro_overlap'; });
     }
 
-    // plan-wide default actions = most common start / end action lists
     const all = plan.days.flat();
-    let ranges = all.filter((b) => !b.pt);
-    if (ranges.some((b) => b.dep)) ranges = ranges.filter((b) => b.dep);
-    const common = (key) => {
+    if (plan.dep) {
+      if (!seen.start) plan.dep.start = false;
+      if (seen.end) plan.dep.end = true;
+      plan.dep.cases = [...depActs].map(([value, acts]) => ({ value, devices: rowsOf(acts) }));
+      normDep(plan.dep);
+    }
+    const depS = depOn(plan, 'start');
+    const depE = depOn(plan, 'end');
+    // plan-wide default actions = most common start / end action lists
+    const common = (key, bars) => {
       const cnt = new Map();
-      for (const b of key === 'end' && ranges.length ? ranges : all) {
+      for (const b of bars) {
         if (b[key] == null) continue;
         const k = canonList(b[key]);
         const c = cnt.get(k) || { n: 0, v: b[key] };
@@ -385,8 +436,10 @@
       for (const c of cnt.values()) if (!best || c.n > best.n) best = c;
       return best ? best.v : [];
     };
-    const cs = plan.dep ? other : common('start');
-    const ce = common('end');
+    const prefer = (bars, fn) => (bars.some(fn) ? bars.filter(fn) : bars);
+    const ranges = prefer(prefer(all, (b) => !b.pt), (b) => b.dep);
+    const cs = depS ? other.start : common('start', depE ? prefer(all, (b) => b.end === DEP_END) : all);
+    const ce = depE ? other.end : common('end', ranges);
     const devOf = (eid) => {
       let d = eid ? plan.devices.find((x) => x.entity === eid) : null;
       if (!d) { d = { entity: eid, start: null, end: null }; plan.devices.push(d); }
@@ -398,14 +451,15 @@
     const csK = canonList(cs);
     const ceK = canonList(ce);
     for (const b of all) {
-      if (b.dep) {
-        // end actions that differ per state or bar were not written by this card
-        if (b.end != null && canonList(b.end) !== ceK) plan.readonly = 'ro_cond';
-        delete b.dep;
-      }
-      else if (plan.dep || canonList(b.start) !== csK || (b.end != null && canonList(b.end) !== ceK)) {
+      // end as in the plan (null = adjacent to the next bar, no end action)
+      const endOk = b.end == null || (depE ? b.end === DEP_END : canonList(b.end) === ceK);
+      if (b.dep ? !endOk : b.end === DEP_END && (depS || canonList(b.start) !== csK)) {
+        // actions that differ per state or bar were not written by this card
+        plan.readonly = 'ro_cond';
+      } else if (!b.dep && (depS || canonList(b.start) !== csK || !endOk)) {
         b.custom = { start: b.start, end: b.pt ? [] : b.end == null ? ce : b.end };
       }
+      delete b.dep;
       delete b.start;
       delete b.end;
     }
@@ -562,67 +616,73 @@
     // hold slots end one second before the next bar of any category
     const starts = plan.days.map((bars) => bars.map((b) => b.s).sort((x, y) => x - y));
     const firstStart = Math.min(...starts.flat());
-    const endSlot = (m, acts, d) => {
+    const endSlot = ({ m, d }, acts) => {
       const slot = { start: m2t(m), actions: clone(acts) };
       if (plan.hold === false || acts.some(isOneShot)) return slot;
       const next = starts[d].find((x) => x >= m);
       if (next != null && next - m < 2) return slot;
       return { start: slot.start, stop: next == null ? '23:59:59' : m2t(next - 1).replace(/00$/, '59'), actions: slot.actions };
     };
-    const startA = plan.devices.filter((d) => d.start).map((d) => encode(d.entity, d.start)).filter(Boolean);
-    const endA = plan.devices.filter((d) => d.end).map((d) => encode(d.entity, d.end)).filter(Boolean);
-    const sOf = (b) => (b.custom ? b.custom.start : startA);
-    const eOf = (b) => (b.custom && b.custom.end ? b.custom.end : endA);
+    const startA = rowActions(plan.devices, 'start');
+    const endA = rowActions(plan.devices, 'end');
+    // slot of a bar: with its actions, or with the phase that depends on the state
+    const slotOf = (b, which, x) => {
+      const own = b.custom && b.custom[which];
+      return Object.assign(x, !own && depOn(plan, which) ? { dep: which } : { acts: own || (which === 'start' ? startA : endA) });
+    };
 
     const perDay = days.map((barsIn, d) => {
       const bars = [...barsIn].sort((x, y) => x.s - y.s);
       const prev = days[(d + 6) % 7];
       const prevLast = prev.reduce((m, b) => (!m || b.e > m.e ? b : m), null);
       const slots = [];
-      if (prevLast && !prevLast.pt && prevLast.e === 1440 && !(bars[0] && bars[0].s === 0)) {
-        const ea = eOf(prevLast);
-        if (ea.length) slots.push(endSlot(0, ea, d));
-      }
+      if (prevLast && !prevLast.pt && prevLast.e === 1440 && !(bars[0] && bars[0].s === 0)) slots.push(slotOf(prevLast, 'end', { m: 0, d }));
       bars.forEach((b, i) => {
-        slots.push({ start: m2t(b.s), stop: m2t(b.e), actions: clone(sOf(b)), dep: !!plan.dep && !b.custom });
+        slots.push(slotOf(b, 'start', { m: b.s, e: b.e }));
         const next = bars[i + 1];
-        if (!b.pt && b.e < 1440 && !(next && next.s === b.e)) {
-          const ea = eOf(b);
-          if (ea.length) slots.push(endSlot(b.e, ea, d));
-        }
+        if (!b.pt && b.e < 1440 && !(next && next.s === b.e)) slots.push(slotOf(b, 'end', { m: b.e, d }));
       });
-      slots.sort((x, y) => t2m(x.start) - t2m(y.start));
-      return slots;
+      return slots.sort((x, y) => x.m - y.m);
     });
 
+    // pick: actions for one state {start, end, conditions}, null = everything that does not depend on the state
     const variant = (pick) => slotsToSchedules(perDay.map((all) => {
-      const slots = all.filter((x) => !!x.dep === !!pick).map((x) => {
-        const slot = Object.assign({}, x, pick || {});
-        delete slot.dep;
-        return slot;
-      });
-      if (!pick || slots.length !== 1) return slots;
-      const s = t2m(slots[0].start);
-      const e = t2m(slots[0].stop) || 1440;
-      const guard = (m) => guardSlot(m2t(m), m2t(m + 1), clone(pick.actions), plan.dep.entity, pick.conditions[0].value);
-      return e < 1439 ? [slots[0], guard(e)] : s >= 2 ? [guard(s - 2), slots[0]] : slots;
+      const slots = [];
+      for (const x of all) {
+        if (!!x.dep !== !!pick) continue;
+        const acts = pick ? pick[x.dep] : x.acts;
+        if (x.e == null ? !acts.length : pick && !acts.length) continue;
+        const slot = x.e == null ? endSlot(x, acts) : { start: m2t(x.m), stop: m2t(x.e), actions: clone(acts) };
+        // one-shot actions, and end actions that are not held, only check the state once
+        if (pick) Object.assign(slot, { conditions: pick.conditions, condition_type: 'and', track_conditions: !!slot.stop && !acts.some(isOneShot) });
+        slots.push(slot);
+      }
+      if (!plan.dep || slots.length !== 1) return slots;
+      const [x] = slots;
+      const s = t2m(x.start);
+      const c = pick ? pick.conditions[0].value : plan.dep.cases[0].value;
+      const guard = (m) => guardSlot(m2t(m), m2t(m + 1), clone(x.actions), plan.dep.entity, c);
+      if (x.stop && !isHold(x)) {
+        const e = t2m(x.stop) || 1440;
+        return e < 1439 ? [x, guard(e)] : s >= 2 ? [guard(s - 2), x] : slots;
+      }
+      if (s >= 2) return [guard(s - 2), x];
+      const e = x.stop ? t2m(x.stop) + 1 : s + 2;
+      return e < 1439 ? [x, guard(e)] : slots;
     }), firstStart);
     const out = variant(null);
     if (plan.dep) {
       const cond = (value, match_type) => ({ entity_id: plan.dep.entity, attribute: 'state', match_type, value });
-      const add = (conditions, actions) => {
-        if (!actions.length) return;
-        // one-shot actions are only checked once at the start
-        const pick = { actions, conditions, condition_type: 'and', track_conditions: !actions.some(isOneShot) };
-        for (const g of variant(pick)) out.push(Object.assign(g, { dep: true }));
+      const add = (rows, conditions) => {
+        for (const g of variant({ start: rowActions(rows, 'start'), end: rowActions(rows, 'end'), conditions })) out.push(Object.assign(g, { dep: true }));
       };
-      for (const k of plan.dep.cases) add([cond(k.value, 'is')], caseActions(k));
-      add(plan.dep.cases.map((k) => cond(k.value, 'not')), startA);
+      for (const k of plan.dep.cases) add(k.devices, [cond(k.value, 'is')]);
+      if (plan.dep.cases.length) add(plan.devices, plan.dep.cases.map((k) => cond(k.value, 'not')));
     }
     return out;
   }
 
-  const caseActions = (k) => k.devices.filter((d) => d.start).map((d) => encode(d.entity, d.start)).filter(Boolean);
+  const rowActions = (rows, which) => rows.filter((d) => d[which]).map((d) => encode(d.entity, d[which])).filter(Boolean);
 
   /** time slots per weekday -> one schedule per group of equal days */
   function slotsToSchedules(perDay, firstStart) {
@@ -664,14 +724,21 @@
   }
 
   /** end actions of bars that are running now in the old plan and are skipped / off in the new one */
-  function stoppedActions(old, plan, now) {
+  function stoppedActions(old, plan, now, state) {
     now = now || new Date();
     const today = ymd(now);
     const later = (x) => !!x && x > today;
     if (!old || old.rule || plan.rule || later(old.pause)) return [];
     const d = (now.getDay() + 6) % 7;
     const m = now.getHours() * 60 + now.getMinutes();
-    const endA = plan.devices.filter((x) => x.end).map((x) => encode(x.entity, x.end)).filter(Boolean);
+    let rows = plan.devices;
+    if (depOn(plan, 'end')) {
+      // without a known state nothing is switched, like in the scheduler
+      const v = state == null || ['unavailable', 'unknown'].includes(state) ? null : String(state).toLowerCase();
+      const k = plan.dep.cases.find((x) => x.value.toLowerCase() === v);
+      rows = v == null ? [] : k ? k.devices : plan.devices;
+    }
+    const endA = rowActions(rows, 'end');
     return old.days[d].filter((b) => !b.pt && !later(b.from) && b.s <= m && m < b.e)
       .flatMap((b) => plan.days[d].filter((n) => n.s === b.s && n.e === b.e && later(n.from)))
       .flatMap((n) => clone(n.custom && n.custom.end ? n.custom.end : endA));
@@ -682,10 +749,11 @@
     if (!plan.days.some((b) => b.length)) return 'err_no_bars';
     if (plan.days.some(tooClose)) return 'err_gap';
     const hasStart = plan.devices.some((d) => d.start);
-    if (plan.dep && (!plan.dep.entity || !plan.dep.cases.some((k) => caseActions(k).length))) return 'err_dep';
+    if (plan.dep && (!plan.dep.entity || ['start', 'end'].some((w) => depOn(plan, w) && !plan.dep.cases.some((k) => rowActions(k.devices, w).length)))) return 'err_dep';
     const allCustom = plan.days.flat().every((b) => b.custom && b.custom.start && b.custom.start.length);
     if (plan.dep && allCustom) return 'err_dep_own';
-    if (!hasStart && !plan.dep && !allCustom) return 'err_no_devices';
+    if (!hasStart && !depOn(plan, 'start') && !allCustom) return 'err_no_devices';
+    if (plan.dep && !planToSchedules(plan).some((g) => g.dep)) return 'err_dep_end';
     return null;
   }
 
@@ -880,10 +948,12 @@
     .own { display:flex; align-items:center; gap: 16px; cursor:pointer; }
     .own > span:first-child { flex:1; min-width:0; }
     .own small { display:block; font-size: 12px; line-height: 16px; color: var(--st); margin-top: 2px; }
-    #dep, .hold { margin-top: 16px; }
+    #dep, .hold, .dep + .dep { margin-top: 16px; }
     .devs { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr) minmax(0,1.25fr) 40px; gap: 8px 12px; align-items:center; }
     .devs.np { grid-template-columns: minmax(0,1.3fr) minmax(0,2fr) 40px; }
+    .devs.n0 { grid-template-columns: minmax(0,1fr) 40px; }
     .devs.cs { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+    .devs.cs.two { grid-template-columns: minmax(0,1fr) minmax(0,1.25fr) minmax(0,1.25fr); }
     .devs .hd { font-size: 12px; line-height: 16px; color: var(--st); }
     .box > .devs + .pick:not(.first) { margin-top: 12px; }
     .dn { min-width:0; min-height: 40px; display:flex; align-items:center; gap: 12px; }
@@ -930,16 +1000,16 @@
       label.tf { flex: 1 1 100px; width: auto; }
       .box, .panel { padding: 12px; }
       .panel .acts { margin-left: -8px; }
-      .devs, .devs.np { grid-template-columns: minmax(0,1fr) 40px; grid-auto-flow: row dense; gap: 8px; }
+      .devs, .devs.np, .devs.n0 { grid-template-columns: minmax(0,1fr) 40px; grid-auto-flow: row dense; gap: 8px; }
       .devs .hd { display:none; }
       .devs .act { grid-column: 1 / 3; }
       .devs .act + .rm { grid-column: 2; grid-row: auto; }
       .devs .dn { grid-column: 1 / 2; }
       .devs .dn ~ .dn { margin-top: 8px; }
       .devs .act::before { content: attr(data-l); font-size: 12px; color: var(--st); width: 72px; flex:none; }
-      .devs.cs { grid-template-columns: minmax(0,1fr); }
+      .devs.cs, .devs.cs.two { grid-template-columns: minmax(0,1fr); }
       .devs.cs .act, .devs.cs .dn { grid-column: 1; }
-      .devs.cs .act::before { content: none; }
+      .devs.cs:not(.two) .act::before { content: none; }
     }
   `;
 
@@ -1350,8 +1420,7 @@
       };
       $('pown').onchange = () => {
         if ($('pown').checked) {
-          const cases = this.plan.dep ? this.plan.dep.cases.flatMap((k) => k.devices) : [];
-          this.setCustom(b, clone(this.plan.devices).map((d) => Object.assign(d, { start: d.start || clone((cases.find((x) => x.entity === d.entity && x.start) || {}).start || null) })));
+          this.setCustom(b, clone(this.plan.devices).map((d) => Object.assign(d, { start: d.start || this.firstCase(d, 'start'), end: d.end || this.firstCase(d, 'end') })));
         }
         else { delete b.custom; this.commitCol(s.ci); }
         this.renderGrid();
@@ -1452,17 +1521,17 @@
       const el = this.root.getElementById('devices');
       const t = (k) => esc(this.t(k));
       const devs = this.plan.devices;
-      const dep = !this.plan.rule && !!this.plan.dep;
+      // actions that depend on the state are set per state below
+      const cols = ['start', 'end'].filter((w) => this.plan.rule || !depOn(this.plan, w));
       const rows = devs.map((d, i) => `
         ${this.devHtml(d.entity, this.rowName(d))}
-        ${dep ? '' : this.actCell(d, i, 'start')}
-        ${this.actCell(d, i, 'end')}
+        ${cols.map((w) => this.actCell(d, i, w)).join('')}
         <button class="rm" data-rm="${i}" title="${esc(this.t('remove'))}" aria-label="${esc(this.t('remove'))}">${svg('close')}</button>`).join('');
       const states = (this.hass && this.hass.states) || {};
       const used = new Set(devs.map((d) => d.entity));
       el.innerHTML = `
-        <div class="${devs.length ? 'box' : ''}"><div class="devs${dep ? ' np' : ''}">
-          ${devs.length ? `<div class="hd">${t('device')}</div>${dep ? '' : `<div class="hd">${t(this.actLabel('start'))}</div>`}<div class="hd">${t(this.actLabel('end'))}</div><div class="hd"></div>` : ''}
+        <div class="${devs.length ? 'box' : ''}"><div class="devs${[' n0', ' np', ''][cols.length]}">
+          ${devs.length && cols.length ? `<div class="hd">${t('device')}</div>${cols.map((w) => `<div class="hd">${t(this.actLabel(w))}</div>`).join('')}<div class="hd"></div>` : ''}
           ${rows}
         </div>
         ${this.pickerHtml('add')}</div>`;
@@ -1475,9 +1544,14 @@
         };
       });
       this.attachPicker('add', used, (v) => {
+        const row = { entity: v, start: defaultSpec(v, 'start'), end: defaultSpec(v, 'end') };
         const dep = !this.plan.rule && this.plan.dep;
-        devs.push({ entity: v, start: dep ? null : defaultSpec(v, 'start'), end: defaultSpec(v, 'end') });
-        if (dep) for (const k of dep.cases) k.devices.push({ entity: v, start: defaultSpec(v, 'start') });
+        if (dep && dep.entity) {
+          for (const k of dep.cases) k.devices.push(clone(row));
+          normDep(dep);
+          for (const w of ['start', 'end']) if (depOn(this.plan, w)) row[w] = null;
+        }
+        devs.push(row);
         this.renderDevices();
       }, (eid) => this.allowed(eid) && !(this.plan.rule && actionsFor(eid).every(isOneShot)));
       if (!this.plan.rule) this.renderDep();
@@ -1510,11 +1584,12 @@
       const dep = this.plan.dep;
       if (!dep || !dep.entity) return;
       const v = depValues(this.hass.states[dep.entity], dep.entity);
-      if (v.complete && !this.plan.devices.some((d) => d.start)) {
+      if (v.complete && !this.plan.devices.some((d) => ['start', 'end'].some((w) => depOn(this.plan, w) && d[w]))) {
         for (const x of v.list) if (!dep.cases.some((k) => k.value === x)) dep.cases.push({ value: x, devices: [] });
       }
       dep.cases.sort((a, b) => (v.list.indexOf(a.value) + 1 || 1e3) - (v.list.indexOf(b.value) + 1 || 1e3));
-      for (const k of dep.cases) for (const d of this.plan.devices) if (!k.devices.some((x) => x.entity === d.entity)) k.devices.push({ entity: d.entity, start: null });
+      for (const k of dep.cases) for (const d of this.plan.devices) if (!k.devices.some((x) => x.entity === d.entity)) k.devices.push({ entity: d.entity });
+      normDep(dep);
     }
 
     setDepEntity(eid) {
@@ -1522,23 +1597,40 @@
       const v = depValues(st, eid);
       const cur = st && !['unavailable', 'unknown'].includes(st.state) ? [st.state] : [];
       const values = v.list.length && v.list.length <= 8 ? v.list : cur;
-      // the actions entered so far are the starting point for every value
-      const start = this.plan.devices.map((d) => ({ entity: d.entity, start: d.start || (d.entity ? defaultSpec(d.entity, 'start') : null) }));
-      this.plan.dep = { entity: eid, cases: values.map((value) => ({ value, devices: clone(start) })) };
-      for (const d of this.plan.devices) d.start = null;
+      this.plan.dep.entity = eid;
+      this.plan.dep.cases = values.map((value) => ({ value, devices: this.plan.devices.map((d) => ({ entity: d.entity })) }));
+      for (const w of ['start', 'end']) if (depOn(this.plan, w)) this.toCases(w);
+      normDep(this.plan.dep);
       this.renderDevices();
     }
 
-    /** back to one action for all states: take the first one */
-    clearDep() {
-      if (!this.plan.dep) return;
-      const cases = this.plan.dep.cases;
+    /** the actions entered so far are the starting point for every state */
+    toCases(which) {
       for (const d of this.plan.devices) {
-        const x = cases.flatMap((k) => k.devices).find((y) => y.entity === d.entity && y.start);
-        if (!d.start && x) d.start = clone(x.start);
+        const spec = d[which] || (which === 'start' && d.entity ? defaultSpec(d.entity, 'start') : null);
+        for (const x of this.plan.dep.cases.flatMap((k) => k.devices)) if (x.entity === d.entity) x[which] = clone(spec);
+        d[which] = null;
       }
-      this.plan.dep = null;
     }
+
+    firstCase(d, which) {
+      const x = this.plan.dep && this.plan.dep.cases.flatMap((k) => k.devices).find((y) => y.entity === d.entity && y[which]);
+      return x ? clone(x[which]) : null;
+    }
+
+    /** start or end action: depends on the state, or back to one action for all states (take the first one) */
+    setDep(which, on) {
+      if (!this.plan.dep) this.plan.dep = { entity: '', cases: [], start: false };
+      const dep = this.plan.dep;
+      if (on === depOn(this.plan, which)) return;
+      dep[which] = on;
+      if (dep.entity && on) this.toCases(which);
+      if (!on) for (const d of this.plan.devices) d[which] = d[which] || this.firstCase(d, which);
+      if (depOn(this.plan, 'start') || depOn(this.plan, 'end')) normDep(dep);
+      else this.plan.dep = null;
+    }
+
+    clearDep() { for (const w of ['start', 'end']) if (depOn(this.plan, w)) this.setDep(w, false); }
 
     renderDep() {
       const el = this.root.getElementById('dep');
@@ -1548,38 +1640,41 @@
       const known = dep && dep.entity ? depValues(st, dep.entity) : { list: [] };
       const listed = (v) => dep.cases.some((k) => k.value.toLowerCase() === v.toLowerCase());
       const devs = this.plan.devices;
+      const cols = ['start', 'end'].filter((w) => depOn(this.plan, w));
+      const head = cols.length < 2 ? '' : `<div class="hd">${t('device')}</div>${cols.map((w) => `<div class="hd">${t(this.actLabel(w))}</div>`).join('')}`;
       const blocks = [];
       if (dep && dep.entity) {
         dep.cases.forEach((k, ci) => blocks.push({ id: `c${ci}`, ci, title: this.card._stateText(dep.entity, k.value), cur: !!st && st.state.toLowerCase() === k.value.toLowerCase(),
-          row: (di) => k.devices.find((x) => x.entity === devs[di].entity) || { entity: devs[di].entity, start: null } }));
-        if (!known.complete || known.list.some((v) => !listed(v)) || devs.some((d) => d.start)) {
+          row: (di) => k.devices.find((x) => x.entity === devs[di].entity) || { entity: devs[di].entity } }));
+        if (!known.complete || known.list.some((v) => !listed(v)) || devs.some((d) => cols.some((w) => d[w]))) {
           blocks.push({ id: 'o', title: this.t('dep_other'), cur: !!st && !['unavailable', 'unknown'].includes(st.state) && !listed(st.state), row: (di) => devs[di] });
         }
       }
       const rest = known.list.filter((v) => dep && !listed(v));
       const draft = st && !rest.includes(st.state) && !listed(st.state) && !['unavailable', 'unknown'].includes(st.state) ? st.state : '';
-      el.innerHTML = `${this.switchHtml('depon', !!dep, 'dep', dep ? 'dep_hint' : 'dep_short', 'dep')}
+      el.innerHTML = `${this.switchHtml('depon', cols.includes('start'), 'dep', cols.includes('start') ? 'dep_hint' : dep ? '' : 'dep_short', 'dep')}
+        ${this.switchHtml('depend', cols.includes('end'), 'dep_end', cols.includes('end') ? 'dep_end_hint' : '', 'dep')}
         ${!dep ? '' : !dep.entity ? this.pickerHtml('depent', 'dep_pick') : `
         <div class="rsen">${this.devHtml(dep.entity)}
           <b>${esc(st ? this.card._stateText(dep.entity, st.state) : this.t('no_value'))}</b><button class="b" id="depchg">${t('change')}</button></div>
         ${blocks.map((b) => `<div class="dcase${b.cur ? ' cur' : ''}"><div class="dch"><b>${esc(b.title)}</b>${b.cur ? `<small>${t('dep_now')}</small>` : ''}${b.ci == null ? '' : `<button class="rm" data-cx="${b.ci}" title="${esc(this.t('remove'))}" aria-label="${esc(this.t('remove'))}">${svg('close')}</button>`}</div>
-          <div class="devs cs">${devs.map((d, di) => (d.entity ? `${this.devHtml(d.entity, '', false)}${this.actCell(b.row(di), `${b.id}_${di}`, 'start')}` : '')).join('')}</div></div>`).join('')}
+          <div class="devs cs${head ? ' two' : ''}">${head}${devs.map((d, di) => (d.entity ? `${this.devHtml(d.entity, '', false)}${cols.map((w) => this.actCell(b.row(di), `${b.id}_${di}`, w)).join('')}` : '')).join('')}</div></div>`).join('')}
         ${rest.length ? `<div class="dadd"><select id="depsel"><option value="">${t('dep_add')}</option>${rest.map((v) => `<option value="${esc(v)}">${esc(this.card._stateText(dep.entity, v))}</option>`).join('')}</select></div>` : ''}
         ${known.complete ? '' : `<div class="dadd"><input id="depval" placeholder="${t('dep_add')}" value="${esc(draft)}"><button class="rm" id="depplus" aria-label="${t('dep_add')}">${svg('plus')}</button></div>`}`}`;
       const $ = (id) => this.root.getElementById(id);
-      $('depon').onchange = (e) => {
-        if (e.target.checked) { this.plan.dep = { entity: '', cases: [] }; this.renderDevices(); } else { this.clearDep(); this.renderDevices(); }
-      };
+      for (const [id, w] of [['depon', 'start'], ['depend', 'end']]) $(id).onchange = (e) => { this.setDep(w, e.target.checked); this.renderDevices(); };
       if (!dep) return;
       if (!dep.entity) {
         this.attachPicker('depent', new Set(), (v) => this.setDepEntity(v), (eid) => isDepEntity(this.hass.states[eid], eid));
         return;
       }
-      $('depchg').onclick = () => { this.clearDep(); this.plan.dep = { entity: '', cases: [] }; this.renderDevices(); };
+      $('depchg').onclick = () => { this.clearDep(); for (const w of cols) this.setDep(w, true); this.renderDevices(); };
       const add = (v) => {
         const value = String(v || '').trim();
         if (!value || listed(value)) return;
-        dep.cases.push({ value, devices: devs.map((d) => ({ entity: d.entity, start: d.start ? clone(d.start) : d.entity ? defaultSpec(d.entity, 'start') : null })) });
+        const first = (d, w) => (d[w] ? clone(d[w]) : d.entity ? defaultSpec(d.entity, w) : null);
+        dep.cases.push({ value, devices: devs.map((d) => ({ entity: d.entity, start: first(d, 'start'), end: first(d, 'end') })) });
+        normDep(dep);
         this.renderDep();
       };
       if ($('depsel')) $('depsel').onchange = (e) => add(e.target.value);
@@ -1797,18 +1892,20 @@
       if (st && this._hass.formatEntityState) { try { return this._hass.formatEntityState(st, v) || v; } catch (e) { /* show raw state */ } }
       return ['on', 'off'].includes(v) ? this.t(v) : v;
     }
-    /** 'Füllstand: Voll → Position 65 %' */
+    /** 'Füllstand: Voll → Position 65 %', with an end action that depends on the state 'Füllstand: Voll → Start: Position 65 % · Ende: Schließen' */
     _depText(p) {
       const st = this._hass.states[p.dep.entity];
       const name = this._ename(p.dep.entity);
       if (!st || ['unavailable', 'unknown'].includes(st.state)) return `${name}: ${this.t('no_value')}`;
       const k = p.dep.cases.find((x) => x.value.toLowerCase() === st.state.toLowerCase());
-      const acts = (k ? k.devices : p.devices).filter((d) => d.start).map(({ entity, start }) => {
-        if (start.type === 'raw') return start.action.service || '?';
-        const def = actionsFor(entity).find((a) => a.type === start.type);
-        return this.t(start.type) + (def && def.field ? ` ${start.value}${def.unit ? ' ' + def.unit : ''}` : '');
-      });
-      return `${name}: ${this._stateText(p.dep.entity, st.state)} → ${[...new Set(acts)].join(', ') || this.t('dep_none')}`;
+      const text = (which) => [...new Set((k ? k.devices : p.devices).filter((d) => d[which]).map((d) => {
+        const spec = d[which];
+        if (spec.type === 'raw') return spec.action.service || '?';
+        const def = actionsFor(d.entity).find((a) => a.type === spec.type);
+        return this.t(spec.type) + (def && def.field ? ` ${spec.value}${def.unit ? ' ' + def.unit : ''}` : '');
+      }))].join(', ') || this.t('dep_none');
+      const label = (which) => { const x = this.t(which); return x[0].toUpperCase() + x.slice(1); };
+      return `${name}: ${this._stateText(p.dep.entity, st.state)} → ${depOn(p, 'end') ? ['start', 'end'].filter((w) => depOn(p, w)).map((w) => `${label(w)}: ${text(w)}`).join(' · ') : text('start')}`;
     }
     /** 'Ein unter 3 °C · Aus über 5 °C · 22:00–06:00' */
     _ruleText(r) {
@@ -2026,7 +2123,7 @@
     }
 
     async savePlan(plan) {
-      const stop = plan.key && this._enabled(plan) ? stoppedActions((this._plans || []).find((p) => p.key === plan.key), plan) : [];
+      const stop = plan.key && this._enabled(plan) ? stoppedActions((this._plans || []).find((p) => p.key === plan.key), plan, null, plan.dep && (this._hass.states[plan.dep.entity] || {}).state) : [];
       const groups = planToSchedules(plan);
       const tag = plan.tag || `${TAG_PREFIX}${Math.random().toString(36).slice(2, 8)}`;
       const name = (plan.name || '').trim() || null;

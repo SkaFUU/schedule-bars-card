@@ -17,7 +17,7 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
   lights on / off / brightness, switches, covers open / close / **position**, climate temperature, valves, scenes, scripts, locks, buttons, input/number values, selects …
 - **Point in time** instead of a range: e.g. “07:00 blind open, 12:30 blind to 30 %, 20:00 blind close”
 - **Own actions per bar**, overriding the plan's device table
-- **Depends on a state**: the bar decides when, a dropdown, presence, switch … decides what, e.g. “house mode Home → blind to 80 %, Away → 30 %”, or simply “only if someone is home”
+- **Depends on a state**: the bar decides when, a dropdown, presence, switch … decides what – at the start, at the end or both, e.g. “house mode Home → blind to 80 %, Away → 30 %”, or simply “only if someone is home”
 - **Mini rules**: switch by a sensor instead of the time, e.g. “on below 3 °C, off above 5 °C”, optionally only in a time window
 - Enable / pause a plan with one toggle, shows the next change
 - **Skip** (optional): skip a plan today or until a date, or **tap a bar** to skip only this bar once (it turns grey), tap again to undo
@@ -94,22 +94,22 @@ entities:
   - valve.*
 ```
 
-## Start actions that depend on a state
+## Actions that depend on a state
 
-In the plan editor, turn on **“At start” depends on a state** and choose an entity whose state is a text (dropdown, person, switch, binary sensor, …; numeric sensors: see mini rules). Then set an action for each state.
+In the plan editor, turn on **“At start” depends on a state**, **“At end” depends on a state** or both, and choose an entity whose state is a text (dropdown, person, switch, binary sensor, …; numeric sensors: see mini rules). Then set an action for each state. Both use the same entity; the one that is off has the same action for all states.
 
-- The bars still decide **when**. The state decides **what** happens at the start of a bar.
-- If the state changes during a bar, the matching action runs right away.
+- The bars still decide **when**. The state decides **what** happens at the start and/or end of a bar.
+- If the state changes during a bar, the matching start action runs right away.
+- The end action applies until the next bar: if the state changes in this time, the matching end action runs right away. If **Catch up on missed end actions** is off, only the state at the end time counts.
 - “—” means: nothing is switched, the device stays as it is. For “only if …”, set an action for one state only.
 - **Otherwise** applies to all states that are not listed.
-- “At end” always runs, whatever the state is.
 - Bars with own actions do not depend on the state.
 
 Limits:
 
-- If the state is unavailable or unknown at the start, nothing is switched until it is back. When it comes back during a bar, the matching action runs (again).
-- A device that is offline at the start gets the action for the state at the time it is back. But if it goes offline during a bar and the state changes in the meantime, the change is not caught up.
-- Scripts, scenes and buttons run only once at the start, not when the state changes.
+- If the state is unavailable or unknown at the start or end, nothing is switched until it is back. When it comes back, the matching action runs (again). Without catching up, an end action is skipped in this case.
+- A device that is offline at the start or end gets the action for the state at the time it is back. But if it goes offline later and the state changes in the meantime, the change is not caught up.
+- Scripts, scenes and buttons run only once at the start or end time, not when the state changes.
 
 ## Mini rules
 
@@ -143,15 +143,15 @@ If a bar is skipped or turned off while it is running, the card runs its end act
 
 A mini rule is stored as two daily schedules with a tracked sensor condition (extra tags `sbc_rule_on` and `sbc_rule_off`), plus a third one for the off action at the end of a time window (`sbc_rule_end`).
 
-If the start actions depend on a state, each state with actions has its own schedule with a tracked condition (extra tag `sbc_dep`), “otherwise” has one that excludes all listed states. The end actions are in a schedule without condition.
+If actions depend on a state, each state with actions has its own schedule with a tracked condition (extra tag `sbc_dep`), “otherwise” has one that excludes all listed states. Start or end actions that do not depend on the state are in a schedule without condition.
 
-After the end of a schedule with only one time slot, the Scheduler Component waits 9 more minutes for unavailable devices. To keep a start action from running after the end action, the card adds a second slot of 1 minute with a condition that is never true (state is *and* is not the same value). This also applies to mini rules with a time window; rules created before 0.8.0 get it the next time they are saved.
+After the end of a schedule with only one time slot, the Scheduler Component waits 9 more minutes for unavailable devices. To keep an action from running late, after the next one is due, the card adds a second slot of 1 minute with a condition that is never true (state is *and* is not the same value). This also applies to mini rules with a time window; rules created before 0.8.0 get it the next time they are saved.
 
 Note: as in the Scheduler Component, actions run when a slot starts. When a plan is saved or enabled during a slot, the actions of that slot run again; after a Home Assistant restart only if the slot started while Home Assistant was down.
 
 ## Deutsch
 
-Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Auf Wunsch hängt die Aktion beim Start von einem Status ab (Auswahlliste, Anwesenheit, Schalter …), z. B. „Voll → 65 %, Mittel → 80 %“ oder „nur wenn jemand zu Hause ist“. Mini-Regeln schalten nach einem Sensorwert statt nach der Uhrzeit, z. B. „unter 3 °C ein, über 5 °C aus“, auf Wunsch nur in einem Zeitfenster. Optional aussetzen (heute / bis Datum, einzelner Balken durch Antippen einmal, im Editor auch dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
+Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Auf Wunsch hängt die Aktion beim Start, beim Ende oder beides von einem Status ab (Auswahlliste, Anwesenheit, Schalter …), z. B. „Voll → 65 %, Mittel → 80 %“ oder „nur wenn jemand zu Hause ist“. Mini-Regeln schalten nach einem Sensorwert statt nach der Uhrzeit, z. B. „unter 3 °C ein, über 5 °C aus“, auf Wunsch nur in einem Zeitfenster. Optional aussetzen (heute / bis Datum, einzelner Balken durch Antippen einmal, im Editor auch dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
 
 ## Development
 

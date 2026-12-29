@@ -375,12 +375,112 @@ ok('dep: validation, one-shot, foreign conditions', () => {
   assert.strictEqual(bad((it) => { it[3].timeslots[0].condition_type = 'or'; }), 'ro_cond');
   assert.strictEqual(bad((it) => { it[1].tags = [TAG]; }) || 'editable', 'ro_overlap');
 });
+// 14. end actions depend on a state too
+const pos = (value) => ({ type: 'position', value });
+const endPlan = (x, flags) => depPlan(Object.assign({ devices: [{ entity: 'cover.c', start: pos(20), end: { type: 'close' } }],
+  dep: Object.assign({ entity: 'input_select.l', cases: [['Full', 65, 5], ['Medium', 80, 10]].map(([value, a, b]) => ({ value, devices: [{ entity: 'cover.c', start: pos(a), end: pos(b) }] })) }, flags || { end: true }) }, x));
+// only the end depends on the state
+const endOnly = (x) => endPlan(Object.assign({ dep: { entity: 'input_select.l', cases: [['Full', 5], ['Medium', 10]].map(([value, b]) => ({ value, devices: [{ entity: 'cover.c', start: null, end: pos(b) }] })), start: false, end: true } }, x));
+const isG = (s) => (s.conditions || []).length === 2 && s.conditions[0].match_type === 'is' && s.conditions[1].match_type === 'not';
+const depSlots = (p) => M.planToSchedules(p).map((g) => [g.dep ? g.timeslots.find((s) => !isG(s)).conditions.map((c) => c.match_type + ' ' + c.value).join('+') : '', ...g.timeslots.map((s) => (isG(s) ? 'guard ' : '') + s.start.slice(0, 5) + '-' + (s.stop || '') + (isG(s) ? '' : ' ' + (s.actions[0].service_data.position == null ? s.actions[0].service.split('.')[1] : s.actions[0].service_data.position)))]);
+ok('dep end: both phases, format and roundtrip', () => {
+  const p = endPlan();
+  assert.strictEqual(M.validatePlan(p), null);
+  const two = (c, a, b) => [c, `07:00-11:00:00 ${a}`, `11:00-15:59:59 ${b}`, `16:00-18:00:00 ${a}`, `18:00-06:59:59 ${b}`];
+  assert.deepStrictEqual(J(depSlots(p)), [two('is Full', 65, 5), two('is Medium', 80, 10), two('not Full+not Medium', 20, 'close_cover')]);
+  assert.ok(M.planToSchedules(p).every((g) => g.timeslots.every((s) => s.track_conditions && s.conditions.length && !('dep' in s))));
+  depSame(p, depRead(depItems(p)));
+});
+ok('dep end: only the end depends', () => {
+  const p = endOnly();
+  assert.strictEqual(M.validatePlan(p), null);
+  assert.deepStrictEqual(J(depSlots(p)), [['', '07:00-11:00:00 20', '16:00-18:00:00 20'], ...[['is Full', 5], ['is Medium', 10], ['not Full+not Medium', 'close_cover']].map(([c, a]) => [c, `11:00-15:59:59 ${a}`, `18:00-06:59:59 ${a}`])]);
+  depSame(p, depRead(depItems(p)));
+  // "only if": no action for the other states
+  const q = endOnly({ devices: [{ entity: 'cover.c', start: pos(20), end: null }] });
+  assert.strictEqual(M.planToSchedules(q).length, 3);
+  depSame(q, depRead(depItems(q)));
+});
+ok('dep end: a value with only a start or only an end action, several devices', () => {
+  const row = (entity, start, end) => ({ entity, start, end });
+  const p = endPlan({ devices: [row('cover.c', null, null), row('switch.s', null, null)], dep: { entity: 'input_select.l', cases: [
+    { value: 'A', devices: [row('cover.c', pos(1), null), row('switch.s', { type: 'on' }, { type: 'off' })] },
+    { value: 'B', devices: [row('cover.c', null, pos(2)), row('switch.s', null, null)] }], end: true } });
+  const q = depRead(depItems(p));
+  assert.strictEqual(q.readonly, null);
+  assert.deepStrictEqual(J(M.planToSchedules(q)), J(M.planToSchedules(p)));
+  assert.deepStrictEqual(J(q.dep.cases[1].devices), [row('cover.c', null, pos(2))]);
+  assert.strictEqual(M.validatePlan(p), null);
+});
+ok('dep end: single slots get a guard, also in the schedule without condition', () => {
+  const one = week(() => [{ s: 420, e: 660 }]);
+  assert.deepStrictEqual(J(depSlots(endOnly({ days: one }))[0]), ['', '07:00-11:00:00 20', 'guard 11:00-11:01:00']);
+  assert.deepStrictEqual(J(depSlots(endOnly({ days: one }))[1]), ['is Full', 'guard 10:58-10:59:00', '11:00-06:59:59 5']);
+  assert.deepStrictEqual(J(depSlots(depPlan({ days: one }))[0]), ['', 'guard 10:58-10:59:00', '11:00-06:59:59 close_cover']);
+  assert.deepStrictEqual(J(depSlots(endOnly({ days: week(() => [{ s: 420, e: 1440 }]) }))[1]), ['is Full', '00:00-06:59:59 5', 'guard 07:00-07:01:00']);
+  for (const days of [one, week(() => [{ s: 420, e: 1440 }]), week(() => [{ s: 0, e: 600 }]), week((i) => (i < 5 ? [{ s: 420, e: 480 }, { s: 480, e: 540 }, { s: 1200, e: 1440 }] : [{ s: 0, e: 600 }])), week((i) => (i === 2 ? [{ s: 60, e: 120 }] : []))]) {
+    for (const hold of [true, false]) for (const mk of [endPlan, endOnly, depPlan]) {
+      const p = mk({ days, hold });
+      const it = depItems(p);
+      if (!hold) for (const x of it) x.tags.push('sbc_nohold');
+      const q = depRead(it);
+      depSame(p, q);
+      assert.ok(M.planToSchedules(p).every((g) => g.timeslots.length > 1 || g.timeslots[0].start === '00:00:00'));
+    }
+  }
+});
+ok('dep end: points, own actions, skipped bars, pause', () => {
+  const own = { start: [on('switch.y')], end: [off('switch.y')] };
+  for (const mk of [endPlan, endOnly]) {
+    for (const days of [week(() => [{ s: 420, e: 660 }, { s: 960, e: 1080, custom: own }]), week(() => [{ s: 300, e: 301, pt: true }, { s: 420, e: 660 }]),
+      week(() => [{ s: 420, e: 660 }, { s: 960, e: 1080, custom: { start: own.start, end: [] } }]),
+      week(() => [{ s: 420, e: 660, from: '2026-12-30' }, { s: 960, e: 1080 }]), week(() => [{ s: 420, e: 660 }, { s: 660, e: 720, from: '2099-12-31' }])]) {
+      const p = mk({ days });
+      assert.strictEqual(M.validatePlan(p), null);
+      depSame(p, depRead(depItems(p)));
+    }
+    assert.strictEqual(depRead(depItems(mk({ pause: '2027-01-05' }))).pause, '2027-01-05');
+  }
+  // same start as the plan, but no end action
+  const p = endOnly({ days: week(() => [{ s: 420, e: 660 }, { s: 960, e: 1080, custom: { start: [{ service: 'cover.set_cover_position', entity_id: 'cover.c', service_data: { position: 20 } }], end: [] } }]) });
+  depSame(p, depRead(depItems(p)));
+});
+ok('dep end: catching up off and one-shot = state at the end time only', () => {
+  const ends = (p) => M.planToSchedules(p).filter((g) => g.dep).flatMap((g) => g.timeslots).filter((s) => !isG(s) && (!s.stop || /59$/.test(s.stop)));
+  assert.ok(ends(endPlan()).every((s) => s.stop && s.track_conditions));
+  assert.ok(ends(endPlan({ hold: false })).length === 6 && ends(endPlan({ hold: false })).every((s) => !s.stop && !s.track_conditions));
+  const row = { entity: 'script.s', start: null, end: { type: 'run' } };
+  const p = endPlan({ devices: [{ entity: 'cover.c', start: null, end: null }, { entity: 'script.s', start: null, end: null }] });
+  p.dep.cases[0].devices.push(row);
+  p.dep.cases[1].devices.push(Object.assign({}, row, { end: null }));
+  assert.deepStrictEqual(J(ends(p).map((s) => !!s.track_conditions)), [false, false, true, true]);
+  const q = depRead(depItems(p));
+  assert.strictEqual(q.readonly, null);
+  assert.deepStrictEqual(J(M.planToSchedules(q)), J(M.planToSchedules(p)));
+});
+ok('dep end: validation, skipping a running bar, foreign changes', () => {
+  const none = endPlan();
+  for (const k of none.dep.cases) k.devices[0].end = null;
+  assert.strictEqual(M.validatePlan(none), 'err_dep');
+  assert.strictEqual(M.validatePlan(endOnly({ devices: [{ entity: 'cover.c', start: null, end: null }] })), 'err_no_devices');
+  assert.strictEqual(M.validatePlan(endOnly({ days: week(() => [{ s: 420, e: 421, pt: true }]) })), 'err_dep_end');
+  assert.strictEqual(M.validatePlan(endOnly({ days: week(() => [{ s: 0, e: 1440 }]) })), 'err_dep_end');
+  const skip = week(() => [{ s: 420, e: 660, from: '2026-12-30' }, { s: 960, e: 1080 }]);
+  const stop = (state) => J(M.stoppedActions(endPlan(), endPlan({ days: skip }), new Date(2026, 11, 29, 8, 0), state)).map((a) => a.service_data.position == null ? a.service : a.service_data.position);
+  assert.deepStrictEqual([stop('full'), stop('Medium'), stop('Other'), stop('unavailable'), stop(undefined)], [[5], [10], ['cover.close_cover'], [], []]);
+  const bad = (fn) => { const it = depItems(endOnly()); fn(it); return depRead(it).readonly; };
+  assert.strictEqual(bad((it) => { it[0].timeslots.push({ start: '11:00:00', stop: '15:59:59', actions: [off('switch.y')], conditions: [] }); }), 'ro_cond');
+  assert.strictEqual(bad((it) => { it[2].timeslots[0].conditions[0].entity_id = 'person.z'; }), 'ro_cond');
+});
 // schedules for a simulation with the real Scheduler Component
 if (process.env.DEP_OUT) {
   const only = depPlan({ devices: [{ entity: 'cover.c', start: null, end: { type: 'close' } }] });
   fs.writeFileSync(process.env.DEP_OUT, JSON.stringify({ all: M.planToSchedules(depPlan()), only: M.planToSchedules(only),
     one: M.planToSchedules(depPlan({ days: week(() => [{ s: 420, e: 660 }]) })), late: M.planToSchedules(depPlan({ days: week(() => [{ s: 420, e: 1440 }]) })),
-    rule: M.planToSchedules(rulePlan({ from: 1320, to: 360 })) }));
+    rule: M.planToSchedules(rulePlan({ from: 1320, to: 360 })),
+    eboth: M.planToSchedules(endPlan()), eonly: M.planToSchedules(endOnly()), enohold: M.planToSchedules(endPlan({ hold: false })),
+    eone: M.planToSchedules(endPlan({ days: week(() => [{ s: 420, e: 660 }]) })), eoone: M.planToSchedules(endOnly({ days: week(() => [{ s: 420, e: 660 }]) })),
+    elate: M.planToSchedules(endOnly({ days: week(() => [{ s: 420, e: 1440 }]) })), eif: M.planToSchedules(endOnly({ devices: [{ entity: 'cover.c', start: pos(20), end: null }] })) }));
 }
 
 const f = process.argv[2];
