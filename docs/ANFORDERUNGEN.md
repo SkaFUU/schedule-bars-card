@@ -1,0 +1,49 @@
+# Anforderungen
+
+Was die Schedule Bars Card können muss. Jeder Punkt ist prüfbar, die Nummern bleiben fest. Neue Punkte kommen ans Ende ihres Abschnitts. „(Annahme)“ heißt: aus Code oder README abgeleitet, vom Auftraggeber nicht ausdrücklich verlangt.
+
+Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gilt ergänzend.
+
+## 1 Pläne anlegen
+
+- **A1.1** Balken lassen sich im Wochenraster durch Ziehen anlegen, verschieben und an den Rändern verlängern oder kürzen. Antippen öffnet die genaue Uhrzeit.
+- **A1.2** Ansichten: täglich (ein Balken für alle Tage), Mo–Fr / Sa–So und jeder Tag einzeln.
+- **A1.3** Ein Plan schaltet ein oder mehrere Geräte, jedes mit eigener Aktion am Start und am Ende. Rollläden lassen sich auf eine Position fahren.
+- **A1.4** Statt eines Zeitraums geht auch ein Zeitpunkt, und ein Balken kann eigene Aktionen haben. (Annahme)
+- **A1.5** Die Karte schaltet über die Scheduler Component. Es braucht weder Helfer noch eigene Automationen.
+- **A1.6** Manuelles Schalten bleibt möglich. Der Plan greift nur zu seinen Zeiten ein.
+- **A1.7** Schaltzeiten liegen mindestens 2 Minuten auseinander, sonst lehnt der Editor das Speichern mit einer Meldung ab. (Annahme)
+
+## 2 Schalten nach Status und Sensorwert
+
+- **A2.1** Die Aktion am Start, am Ende oder beide können von einem Status abhängen. Je Wert gibt es eine eigene Aktion oder „nichts tun“.
+- **A2.2** Mini-Regeln schalten nach einem Sensorwert mit getrennter Ein- und Ausschaltschwelle, auf Wunsch nur in einem Zeitfenster.
+- **A2.3** War ein Gerät beim Ausschalten nicht erreichbar, wird das Ausschalten nachgeholt, sobald es wieder da ist. Je Plan abschaltbar.
+
+## 3 Aussetzen
+
+- **A3.1** Ist `allow_skip` eingeschaltet, lässt sich ein Plan für heute oder bis zu einem Datum aussetzen.
+- **A3.2** Ein Tipp auf einen Balken in der Übersicht setzt nur diesen Balken einmal aus. Er wird grau, ein zweiter Tipp macht es rückgängig.
+- **A3.3** Ein ausgesetzter Balken gilt danach von selbst wieder.
+
+## 4 Karte und Bedienung
+
+- **A4.1** Die Karte zeigt auf Wunsch nur bestimmte Geräte, Bereiche (`domains`), Tags oder einen einzelnen Plan. Alle Optionen aus der README sind im visuellen Editor einstellbar.
+- **A4.2** Die kompakte Ansicht zeigt je Plan nur die Zeile von heute.
+- **A4.3** Alles funktioniert auch für Benutzer ohne Admin-Rechte.
+- **A4.4** Am Handy legt senkrechtes Scrollen über das Raster keinen Balken an und verschiebt keinen.
+- **A4.5** Am Handy öffnet der erste Tipp auf „Gerät hinzufügen“ nur die Liste und rollt sie ganz ins Bild, erst der zweite Tipp öffnet die Tastatur.
+- **A4.6** Aussehen und Bedienung folgen Home Assistant, hell und dunkel. Texte gibt es vollständig auf Deutsch und Englisch.
+
+## 5 Bestehende Pläne und Veröffentlichung
+
+- **A5.1** Pläne aus älteren Versionen laufen nach einem Update unverändert weiter.
+- **A5.2** Pläne, die die Karte nicht vollständig abbilden kann, zeigt sie nur lesend und verändert sie nicht. (Annahme)
+- **A5.3** Die Karte lässt sich über HACS installieren und aktualisieren, die HACS-Prüfung auf GitHub läuft fehlerfrei.
+- **A5.4** Die README beschreibt jede Funktion und ihre bekannten Grenzen.
+
+## Offene Punkte
+
+- **O1** Aufnahme in das Standardverzeichnis von HACS: [hacs/default#17005](https://github.com/hacs/default/pull/17005) ist offen. Bis dahin geht die Installation nur als benutzerdefiniertes Repository.
+- **O2** In Home Assistant noch nicht live geprüft: Balken über Mitternacht, Neustart von Home Assistant während eines Balkens, Bedienung ohne Admin-Rechte.
+- **O3** Bekannte Grenze: Kommt ein Gerät nach bereits ausgeführter Aktion im falschen Zustand zurück, wird das nicht korrigiert.
