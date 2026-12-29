@@ -1,5 +1,5 @@
 // Headless UI check with Chrome/Edge via CDP (no dependencies).
-// node test/ui-check.mjs [outDir]   env: PART=1|2 (run one half, both can run in parallel), DATA_DIR (optional real data, served at /data), BROWSER
+// node test/ui-check.mjs [outDir]   env: PART=1|2|3 (run one part, all can run in parallel), DATA_DIR (optional real data, served at /data), BROWSER
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,7 +32,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 // --- browser
 const PART = process.env.PART || '';
-const port = 9400 + (PART === '2' ? 200 : 0) + Math.floor(Math.random() * 200);
+const port = 9400 + (Number(PART) || 0) * 150 + Math.floor(Math.random() * 150);
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'sbc-prof-'));
 const proc = spawn(BROWSER, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--window-size=1200,900', 'about:blank'], { stdio: 'ignore' });
 let wsUrl;
@@ -99,7 +99,7 @@ async function open(query) {
 
 try {
   let calls, col, days;
-  if (PART !== '2') {
+  if (!PART || PART === '1') {
   // ---------- overview (demo data)
   await viewport(520, 900);
   await open('lang=de');
@@ -335,7 +335,7 @@ try {
 
   }
 
-  if (PART !== '1') {
+  if (!PART || PART === '2') {
   // touch: swipe scrolls, tap creates 1 h, hold+drag creates a range
   await viewport(390, 560, true);
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -561,7 +561,7 @@ try {
   await evalJs(`window.__calls.length = 0; ${ED}.getElementById('save').click()`);
   await sleep(600);
   let rc = await evalJs('window.__calls');
-  const rcS = (c) => [c.service, c.data.tags && c.data.tags.at(-1), c.data.timeslots && c.data.timeslots.map((x) => x.start + '-' + x.stop + ' ' + (x.conditions ? x.conditions[0].match_type + ' ' + x.conditions[0].value : '')).join()];
+  const rcS = (c) => [c.service, c.data.tags && c.data.tags.at(-1), c.data.timeslots && c.data.timeslots.filter((x) => (x.conditions || []).length < 2).map((x) => x.start + '-' + x.stop + ' ' + (x.conditions ? x.conditions[0].match_type + ' ' + x.conditions[0].value : '')).join()];
   check('rule: saved as two schedules, off first', JSON.stringify(rc.map(rcS)) === '[["add","sbc_rule_off","00:00:00-00:00:00 above 1"],["add","sbc_rule_on","00:00:00-00:00:00 below -2.5"]]' && rc[0].data.tags[0] === rc[1].data.tags[0], rc.map(rcS));
   const openRule = async (name) => { await evalJs(`[...${CARD}.querySelectorAll('.plan')].find(p => p.querySelector('.pn').textContent==='${name}').querySelector('.pn').click()`); await sleep(200); };
   // switched off rule + time window: the added schedule must stay off
@@ -603,6 +603,91 @@ try {
   await open('lang=en');
   check('english labels', (await evalJs(`${CARD}.textContent`)).includes('New plan'));
 
+  }
+
+  // ---------- start actions depend on a state
+  if (!PART || PART === '3') {
+    const sn = () => evalJs(`${CARD}.querySelector('.dp').textContent`);
+    const openDep = async () => { await evalJs(`${CARD}.querySelector('.plan .pn').click()`); await sleep(300); };
+    const cases = () => evalJs(`[...${ED}.querySelectorAll('.dcase')].map((c) => [c.querySelector('b').textContent, c.classList.contains('cur'), ...[...c.querySelectorAll('.act')].map((a) => a.querySelector('select').value + (a.querySelector('input') ? ' ' + a.querySelector('input').value : ''))].join('|'))`);
+    const set = (sel, v) => evalJs(`(() => { const e = ${ED}.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    const dc = (c) => { const s = (c.data.timeslots || [])[0] || {}; return [c.service, (c.data.tags || []).includes('sbc_dep') ? 'dep' : '', (s.conditions || []).map((x) => x.match_type + ' ' + x.value).join('+'), s.actions ? s.actions[0].service_data.position ?? '' : ''].join('|'); };
+    const save = async () => { await evalJs(`window.__calls.length = 0; ${ED}.getElementById('save').click()`); await sleep(600); return evalJs('window.__calls'); };
+    await viewport(520, 900);
+    await open('lang=de&dep=1&plan=sbc-demo6&skip=1');
+    check('dep: overview shows state and action', (await sn()) === 'House mode: Away → Position 30 %', await sn());
+    await evalJs("window.__setState('input_select.house_mode', 'Holiday')");
+    check('dep: state without action', (await sn()) === 'House mode: Holiday → keine Aktion', await sn());
+    await evalJs("window.__setState('input_select.house_mode', 'Home')");
+    check('dep: overview follows the state', (await sn()) === 'House mode: Home → Position 80 %', await sn());
+    await shot('30-dep-overview');
+    await openDep();
+    check('dep: editor shows all states', JSON.stringify(await cases()) === '["Home|true|position 80","Away|false|position 30","Holiday|false|"]', await cases());
+    await evalJs(`${ED}.getElementById('devices').scrollIntoView()`);
+    await shot('31-dep-editor');
+    await evalJs(`window.__conf = 0; window.confirm = () => { window.__conf++; return true; }; ${ED}.getElementById('cancel').click()`);
+    check('dep: unchanged plan closes without question', (await evalJs('window.__conf')) === 0 && !(await evalJs(`!!${ED}`)));
+    await openDep();
+    await set('[data-s="c2_0:start"]', 'position');
+    await set('[data-v="c2_0:start"]', '100');
+    let c = await save();
+    check('dep: save adds a schedule for the new state', JSON.stringify(c.map(dc)) === '["edit|||","edit|dep|is Home|80","edit|dep|is Away|30","add|dep|is Holiday|100"]', c.map(dc));
+    const tapDep = async () => { const q = await rectOf(CARD, '.tk .b'); await click(q.x + q.w / 2, q.y + q.h / 2); };
+    await evalJs('window.__calls.length = 0');
+    await tapDep();
+    await sleep(700);
+    c = (await evalJs('window.__calls')).filter((x) => x.service === 'edit');
+    check('dep: tap skips the bar in all states', c.length === 4 && c.every((x) => x.data.start_date) && (await evalJs(`${CARD}.querySelectorAll('.b.skipd').length`)) === 1, c.map((x) => x.data.start_date));
+    await tapDep();
+    await sleep(700);
+    check('dep: tap again restores it', await evalJs(`${CARD}.querySelectorAll('.b.skipd').length === 0 && ${CARD}.querySelectorAll('.b').length === 1`));
+    await openDep();
+    await evalJs(`${ED}.querySelector('[data-cx="2"]').click()`);
+    check('dep: removed state becomes selectable, otherwise is offered', (await cases())[2] === 'Sonst (alle anderen Werte)|false|' && await evalJs(`!!${ED}.getElementById('depsel')`), await cases());
+    await set('[data-s="o_0:start"]', 'open');
+    c = await save();
+    check('dep: otherwise is stored', c.length === 4 && dc(c[3]) === 'edit|dep|not Home+not Away|', c.map(dc));
+    await openDep();
+    await evalJs(`${ED}.getElementById('depon').click()`);
+    c = await save();
+    check('dep: switched off = one normal schedule', JSON.stringify(c.map((x) => x.service)) === '["edit","remove","remove","remove"]' && c[0].data.tags.length === 1 && c[0].data.timeslots.length === 2, c.map(dc));
+    check('dep: no text without dependency', await evalJs(`!${CARD}.querySelector('.dp')`));
+
+    // existing plan: pick a person, add a zone as own value
+    await open('lang=de&plan=sbc-demo1');
+    await openDep();
+    await evalJs(`${ED}.getElementById('depon').click(); ${ED}.getElementById('save').click()`);
+    check('dep: state is required', (await evalJs(`${ED}.getElementById('err').textContent`)).includes('Status'));
+    await evalJs(`${ED}.getElementById('dep').scrollIntoView()`);
+    const r = await rectOf(ED, '#dep input:not([type=checkbox])');
+    await click(r.x + 20, r.y + r.h / 2);
+    if (!(await evalJs(`${ED}.getElementById('dep').textContent`)).includes('person.alex')) await click(r.x + 20, r.y + r.h / 2);
+    const list = await evalJs(`${ED}.getElementById('dep').textContent`);
+    check('dep: picker offers states, no numbers', list.includes('person.alex') && list.includes('input_select.house_mode') && !list.includes('sensor.greenhouse_temperature') && !list.includes('switch.schedule_'), list.slice(0, 300));
+    await shot('32-dep-pick');
+    const it = await evalJs(`(() => { const e = [...${ED}.querySelectorAll('#dep *')].filter((x) => x.textContent.includes('person.alex')).pop(); const q = e.getBoundingClientRect(); return { x: q.x + 10, y: q.y + q.height / 2 }; })()`);
+    await click(it.x, it.y);
+    check('dep: person offers home / away / otherwise', JSON.stringify(await cases()) === '["home|true|on","not_home|false|on","Sonst (alle anderen Werte)|false|"]', await cases());
+    await set('[data-s="c1_0:start"]', '');
+    await set('#depval', 'Work');
+    await evalJs(`${ED}.getElementById('depplus').click()`);
+    check('dep: own value added', (await cases())[2] === 'Work|false|on', await cases());
+    await viewport(390, 844, true);
+    await sleep(150);
+    await evalJs(`${ED}.getElementById('dep').scrollIntoView()`);
+    await shot('33-dep-editor-mobile');
+    check('dep: mobile without overflow', (await evalJs(`(() => { const d=${ED}.querySelector('.body'); return d.scrollWidth - d.clientWidth; })()`)) <= 1);
+    await viewport(520, 900);
+    c = await save();
+    check('dep: only used states are stored, per day group', c.filter((x) => (x.data.tags || []).includes('sbc_dep')).length === 4 && !JSON.stringify(c).includes('not_home') && (await evalJs(`${CARD}.querySelectorAll('.b').length`)) === 2, c.map(dc));
+
+    // English, picture for the README
+    await viewport(520, 760);
+    await open('lang=en&dep=1&plan=sbc-demo6');
+    check('dep: english text', (await sn()) === 'House mode: Away → position 30 %' || (await sn()) === 'House mode: Away → Position 30 %', await sn());
+    await openDep();
+    await evalJs(`${ED}.getElementById('devices').previousElementSibling.scrollIntoView()`);
+    await shot('34-dep-english');
   }
 
   // ---------- real data (optional)

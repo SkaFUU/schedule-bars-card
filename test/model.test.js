@@ -158,7 +158,7 @@ ok('skip, off and pause roundtrip', () => {
   assert.deepStrictEqual(J(r.days[0]).map((b) => b.from || ''), ['', '', '2099-12-31']);
 });
 
-const slotStr = (g) => g.timeslots.map((s) => s.start.slice(0, 8) + (s.stop ? '-' + s.stop : '')).join(',');
+const slotStr = (g) => g.timeslots.filter((s) => (s.conditions || []).length < 2).map((s) => s.start.slice(0, 8) + (s.stop ? '-' + s.stop : '')).join(',');
 const week = (f) => Array.from({ length: 7 }, (_, d) => f(d));
 const devX = () => [{ entity: 'switch.x', start: { type: 'on' }, end: { type: 'off' } }];
 
@@ -306,6 +306,82 @@ ok('nextFrom / stoppedActions', () => {
   const own = { custom: { start: [on('switch.y')], end: [off('switch.y')] } };
   assert.strictEqual(M.stoppedActions(mk(own), mk(Object.assign({}, skip, own)), tue(10, 30))[0].entity_id, 'switch.y');
 });
+
+// 13. start actions depend on a state
+const depPlan = (x) => Object.assign({ schedules: [], pause: null, readonly: null, days: week(() => [{ s: 420, e: 660 }, { s: 960, e: 1080 }]),
+  devices: [{ entity: 'cover.c', start: { type: 'position', value: 20 }, end: { type: 'close' } }],
+  dep: { entity: 'input_select.l', cases: [['Full', 65], ['Medium', 80]].map(([value, p]) => ({ value, devices: [{ entity: 'cover.c', start: { type: 'position', value: p } }] })) } }, x);
+const TAG = 'sbc-dep1';
+const depItems = (p) => M.planToSchedules(p).map((g, i) => Object.assign(item('d' + i, g.weekdays, J(g.timeslots), [TAG, ...(g.bar ? ['sbc_bar'] : []), ...(g.dep ? ['sbc_dep'] : [])]), g.start_date ? { start_date: g.start_date } : {}));
+const depRead = (items) => { const ps = M.buildPlans(items, '2026-12-29'); assert.strictEqual(ps.length, 1); return ps[0]; };
+const depSame = (p, q) => {
+  assert.strictEqual(q.readonly, null);
+  assert.deepStrictEqual(J(q.days), J(p.days));
+  assert.deepStrictEqual(J(q.dep), J(p.dep));
+  assert.deepStrictEqual(J(q.devices), J(p.devices));
+  assert.deepStrictEqual(J(M.planToSchedules(q)), J(M.planToSchedules(p)));
+};
+ok('dep: format and roundtrip', () => {
+  const p = depPlan();
+  assert.strictEqual(M.validatePlan(p), null);
+  const out = M.planToSchedules(p);
+  assert.deepStrictEqual(J(out.map((g) => [!!g.dep, g.timeslots.length, (g.timeslots[0].conditions || []).map((c) => c.match_type + ' ' + c.value).join('+'), g.timeslots[0].actions[0].service_data.position || 0])),
+    [[false, 2, '', 0], [true, 2, 'is Full', 65], [true, 2, 'is Medium', 80], [true, 2, 'not Full+not Medium', 20]]);
+  assert.ok(out.slice(1).every((g) => g.timeslots.every((s) => s.track_conditions && s.condition_type === 'and' && !('dep' in s))));
+  depSame(p, depRead(depItems(p)));
+});
+ok('dep: only if, no end, points, midnight', () => {
+  const only = { entity: 'person.a', cases: [{ value: 'home', devices: [{ entity: 'cover.c', start: { type: 'open' } }] }] };
+  const dv = (end) => [{ entity: 'cover.c', start: null, end }];
+  const a = depPlan({ dep: only, devices: dv({ type: 'close' }) });
+  assert.strictEqual(M.planToSchedules(a).length, 2);
+  depSame(a, depRead(depItems(a)));
+  const b = depPlan({ dep: only, devices: dv(null) });
+  assert.strictEqual(M.planToSchedules(b).length, 1);
+  depSame(b, depRead(depItems(b)));
+  const c = depPlan({ devices: dv(null), days: week(() => [{ s: 420, e: 421, pt: true }]) });
+  depSame(c, depRead(depItems(c)));
+  const d = depPlan({ days: week((i) => (i < 5 ? [{ s: 420, e: 480 }, { s: 480, e: 540 }, { s: 1200, e: 1440 }] : [{ s: 0, e: 600 }])) });
+  depSame(d, depRead(depItems(d)));
+  const e = depPlan({ days: week(() => [{ s: 420, e: 1440 }]) });
+  assert.strictEqual(M.planToSchedules(e)[1].timeslots[0].start, '06:58:00'); // guard before the bar
+  depSame(e, depRead(depItems(e)));
+});
+ok('dep: own bar actions, skipped bar, pause', () => {
+  const own = { start: [on('switch.y')], end: [off('switch.y')] };
+  const p = depPlan({ days: week(() => [{ s: 420, e: 660 }, { s: 960, e: 1080, custom: own }]) });
+  assert.ok(M.planToSchedules(p).filter((g) => g.dep).every((g) => g.timeslots.length === 2 && g.timeslots[1].conditions.length === 2 && !g.timeslots[1].track_conditions)); // bar + guard
+  depSame(p, depRead(depItems(p)));
+  const q = depPlan({ days: week(() => [{ s: 420, e: 660, from: '2026-12-30' }, { s: 960, e: 1080 }]) });
+  assert.strictEqual(M.planToSchedules(q).filter((g) => g.start_date === '2026-12-30').length, 4);
+  depSame(q, depRead(depItems(q)));
+  const r = depPlan({ pause: '2027-01-05' });
+  assert.ok(M.planToSchedules(r).every((g) => g.start_date === '2027-01-05'));
+  assert.strictEqual(depRead(depItems(r)).pause, '2027-01-05');
+  const st = M.stoppedActions(depPlan(), q, new Date(2026, 11, 29, 8, 0));
+  assert.deepStrictEqual(J(st).map((a) => a.service), ['cover.close_cover']);
+});
+ok('dep: validation, one-shot, foreign conditions', () => {
+  assert.strictEqual(M.validatePlan(depPlan({ dep: { entity: '', cases: [] } })), 'err_dep');
+  assert.strictEqual(M.validatePlan(depPlan({ dep: { entity: 'person.a', cases: [{ value: 'home', devices: [{ entity: 'cover.c', start: null }] }] } })), 'err_dep');
+  assert.strictEqual(M.validatePlan(depPlan({ days: week(() => [{ s: 1, e: 9, custom: { start: [on('switch.y')], end: [] } }]) })), 'err_dep_own');
+  const sc = depPlan({ devices: [{ entity: 'script.s', start: null, end: null }], dep: { entity: 'person.a', cases: [{ value: 'home', devices: [{ entity: 'script.s', start: { type: 'run' } }] }] } });
+  const o = M.planToSchedules(sc);
+  assert.strictEqual(o.length, 1);
+  assert.strictEqual(o[0].timeslots[0].track_conditions, false);
+  const bad = (fn) => { const it = depItems(depPlan()); fn(it); return depRead(it).readonly; };
+  assert.strictEqual(bad((it) => { it[1].timeslots[0].conditions[0].match_type = 'above'; }), 'ro_cond');
+  assert.strictEqual(bad((it) => { it[1].timeslots[0].conditions[0].entity_id = 'sensor.z'; }), 'ro_cond');
+  assert.strictEqual(bad((it) => { it[3].timeslots[0].condition_type = 'or'; }), 'ro_cond');
+  assert.strictEqual(bad((it) => { it[1].tags = [TAG]; }) || 'editable', 'ro_overlap');
+});
+// schedules for a simulation with the real Scheduler Component
+if (process.env.DEP_OUT) {
+  const only = depPlan({ devices: [{ entity: 'cover.c', start: null, end: { type: 'close' } }] });
+  fs.writeFileSync(process.env.DEP_OUT, JSON.stringify({ all: M.planToSchedules(depPlan()), only: M.planToSchedules(only),
+    one: M.planToSchedules(depPlan({ days: week(() => [{ s: 420, e: 660 }]) })), late: M.planToSchedules(depPlan({ days: week(() => [{ s: 420, e: 1440 }]) })),
+    rule: M.planToSchedules(rulePlan({ from: 1320, to: 360 })) }));
+}
 
 const f = process.argv[2];
 if (f && fs.existsSync(f)) {

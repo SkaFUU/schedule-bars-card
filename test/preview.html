@@ -27,6 +27,8 @@ const DEMO_STATES = {
   'sensor.greenhouse_temperature': { state: '4.2', attributes: { friendly_name: 'Greenhouse temperature', unit_of_measurement: '°C' } },
   'sensor.weather_text': { state: 'sunny', attributes: { friendly_name: 'Weather' } },
   'script.watering': { state: 'off', attributes: { friendly_name: 'Watering' } },
+  'input_select.house_mode': { state: 'Away', attributes: { friendly_name: 'House mode', options: ['Home', 'Away', 'Holiday'] } },
+  'person.alex': { state: 'home', attributes: { friendly_name: 'Alex' } },
   'climate.bathroom': { state: 'heat', attributes: { friendly_name: 'Bathroom heating' } },
 };
 const on = (e) => ({ service: e.split('.')[0] + '.turn_on', entity_id: e, service_data: {} });
@@ -54,6 +56,14 @@ const DEMO_RULE = [
   { schedule_id: 'ee52', name: 'Frost protection', weekdays: ['daily'], tags: ['sbc-demo5', 'sbc_rule_on'], enabled: true, timeslots: [{ start: '00:00:00', stop: '00:00:00', ...cond('below', '3'), actions: [on('switch.garden_pump')] }] },
 ];
 
+const mode = (match_type, ...v) => ({ conditions: v.map((value) => ({ entity_id: 'input_select.house_mode', attribute: 'state', match_type, value })), condition_type: 'and', track_conditions: true });
+const pos = (position) => ({ service: 'cover.set_cover_position', entity_id: 'cover.kitchen_blind', service_data: { position } });
+const DEMO_DEP = [
+  { schedule_id: 'ff61', name: 'Morning blind', weekdays: ['daily'], tags: ['sbc-demo6'], enabled: true, timeslots: [{ start: '18:00:00', stop: '06:59:59', actions: [{ service: 'cover.close_cover', entity_id: 'cover.kitchen_blind', service_data: {} }] }] },
+  { schedule_id: 'ff62', name: 'Morning blind', weekdays: ['daily'], tags: ['sbc-demo6', 'sbc_dep'], enabled: true, timeslots: [{ start: '07:00:00', stop: '18:00:00', ...mode('is', 'Home'), actions: [pos(80)] }] },
+  { schedule_id: 'ff63', name: 'Morning blind', weekdays: ['daily'], tags: ['sbc-demo6', 'sbc_dep'], enabled: true, timeslots: [{ start: '07:00:00', stop: '18:00:00', ...mode('is', 'Away'), actions: [pos(30)] }] },
+];
+
 const log = (...a) => { document.getElementById('log').textContent += a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n'; };
 window.__calls = [];
 
@@ -62,6 +72,7 @@ async function main() {
   if (q.get('dark')) document.body.classList.add('dark');
   let states = DEMO_STATES, items = DEMO_ITEMS;
   if (q.get('rule')) items = items.concat(DEMO_RULE);
+  if (q.get('dep')) items = items.concat(DEMO_DEP);
   if (q.get('data')) {
     try {
       states = Object.fromEntries((await (await fetch('/data/states.json')).json()).map((s) => [s.entity_id, s]));
