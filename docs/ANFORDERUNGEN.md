@@ -9,10 +9,10 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **A1.1** Balken lassen sich im Wochenraster durch Ziehen anlegen, verschieben und an den Rändern verlängern oder kürzen. Antippen öffnet die genaue Uhrzeit.
 - **A1.2** Ansichten: täglich (ein Balken für alle Tage), Mo–Fr / Sa–So und jeder Tag einzeln.
 - **A1.3** Ein Plan schaltet ein oder mehrere Geräte, jedes mit eigener Aktion am Start und am Ende. Rollläden lassen sich auf eine Position fahren.
-- **A1.4** Statt eines Zeitraums geht auch ein Zeitpunkt, und ein Balken kann eigene Aktionen haben. (Annahme)
+- **A1.4** Statt eines Zeitraums geht auch ein Zeitpunkt, und ein Balken kann eigene Aktionen haben.
 - **A1.5** Die Karte schaltet über die Scheduler Component. Es braucht weder Helfer noch eigene Automationen.
 - **A1.6** Manuelles Schalten bleibt möglich. Der Plan greift nur zu seinen Zeiten ein.
-- **A1.7** Schaltzeiten liegen mindestens 2 Minuten auseinander, sonst lehnt der Editor das Speichern mit einer Meldung ab. (Annahme)
+- **A1.7** Schaltzeiten liegen mindestens 2 Minuten auseinander, sonst lehnt der Editor das Speichern mit einer Meldung ab.
 
 ## 2 Schalten nach Status und Sensorwert
 
@@ -38,7 +38,7 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 ## 5 Bestehende Pläne und Veröffentlichung
 
 - **A5.1** Pläne aus älteren Versionen laufen nach einem Update unverändert weiter.
-- **A5.2** Pläne, die die Karte nicht vollständig abbilden kann, zeigt sie nur lesend und verändert sie nicht. (Annahme)
+- **A5.2** Pläne, die die Karte nicht vollständig abbilden kann, zeigt sie nur lesend und verändert sie nicht.
 - **A5.3** Die Karte lässt sich über HACS installieren und aktualisieren, die HACS-Prüfung auf GitHub läuft fehlerfrei.
 - **A5.4** Die README beschreibt jede Funktion und ihre bekannten Grenzen.
 
