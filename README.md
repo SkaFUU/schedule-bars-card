@@ -109,6 +109,7 @@ Limits:
 
 - If the state is unavailable or unknown at the start or end, nothing is switched until it is back. When it comes back, the matching action runs (again). Without catching up, an end action is skipped in this case.
 - A device that is offline at the start or end gets the action for the state at the time it is back. But if it goes offline later and the state changes in the meantime, the change is not caught up.
+- If a bar is skipped or turned off, state changes from its start until the next bar are not followed. If it is running at that moment, the end action for the current state runs once.
 - Scripts, scenes and buttons run only once at the start or end time, not when the state changes.
 
 ## Mini rules
