@@ -56,6 +56,7 @@
       brightness: 'Helligkeit', temperature: 'Temperatur', value: 'Wert', option: 'Option',
       activate: 'Aktivieren', run: 'Ausführen', lock: 'Sperren', unlock: 'Entsperren', press: 'Drücken',
       start: 'Start', end: 'Ende', no_plans: 'Noch keine Pläne. Lege mit „Neuer Plan“ den ersten an.',
+      pick_plan: 'Wähle in den Einstellungen der Karte einen Plan aus.', plan_gone: 'Diesen Plan gibt es nicht mehr.',
       err_no_devices: 'Bitte mindestens ein Gerät mit einer Aktion „Beim Start“ wählen.',
       err_no_bars: 'Bitte mindestens einen Balken anlegen.',
       err_time: 'Ungültige Zeit oder Überschneidung mit einem anderen Balken.',
@@ -117,6 +118,7 @@
       brightness: 'Brightness', temperature: 'Temperature', value: 'Value', option: 'Option',
       activate: 'Activate', run: 'Run', lock: 'Lock', unlock: 'Unlock', press: 'Press',
       start: 'start', end: 'end', no_plans: 'No plans yet. Create the first one with “New plan”.',
+      pick_plan: 'Choose a plan in the settings of this card.', plan_gone: 'This plan no longer exists.',
       err_no_devices: 'Please choose at least one device with an action “At start”.',
       err_no_bars: 'Please create at least one bar.',
       err_time: 'Invalid time or overlap with another bar.',
@@ -820,7 +822,8 @@
     .axis .ticks span:first-child { transform:none; } .axis .ticks span:last-child { transform: translateX(-100%); }
     .plan { padding: 8px; margin: 0 -8px 4px; border-radius: 12px; cursor: pointer; transition: background .15s; }
     .plan:last-child { margin-bottom: 0; }
-    @media (hover: hover) { .plan:hover { background: color-mix(in srgb, var(--primary-text-color) 4%, transparent); } }
+    .plan.one { cursor: default; }
+    @media (hover: hover) { .plan:not(.one):hover { background: color-mix(in srgb, var(--primary-text-color) 4%, transparent); } }
     .plan.off .tk .b { opacity: .35; }
     .ph { display:flex; align-items:center; gap: 12px; margin-bottom: 8px; }
     .av { flex:none; width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center; --mdc-icon-size: 24px;
@@ -1867,6 +1870,9 @@
       return plans.slice().sort((a, b) => (a.rule ? 1 : 0) - (b.rule ? 1 : 0) || this._planName(a).localeCompare(this._planName(b)));
     }
 
+    get _canEdit() { return true; }
+    _emptyText() { return 'no_plans'; }
+
     _ename(eid) { const s = this._hass.states[eid]; return (s && s.attributes.friendly_name) || eid; }
     /** entity whose icon stands for the plan: first device, for rules the sensor */
     _iconEntity(p) {
@@ -1994,7 +2000,7 @@
               <label>${t('back_on')} <input type="date" data-sa="until" min="${ymd(addDays(now, 1))}" value="${esc(p.pause || '')}"></label>
               ${paused ? `<button class="btn" data-sa="resume">${t('resume')}</button>` : ''}
             </div>` : '';
-          return `<div class="plan${en && !paused ? '' : ' off'}${compact ? ' cp' : ''}${tap ? ' sk' : ''}${this._busyKey === p.key ? ' busy' : ''}" data-k="${esc(p.key)}">
+          return `<div class="plan${this._canEdit ? '' : ' one'}${en && !paused ? '' : ' off'}${compact ? ' cp' : ''}${tap ? ' sk' : ''}${this._busyKey === p.key ? ' busy' : ''}" data-k="${esc(p.key)}">
               <div class="ph">
                 <div class="av">${iconHtml(this._hass, this._iconEntity(p))}</div>
                 <div class="pt"><div class="pn">${esc(this._planName(p))}</div><div class="ps">${p.name && devs ? esc(p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity)).join(', ')) + ' · ' : ''}${status}</div></div>
@@ -2007,7 +2013,7 @@
               ${p.dep && !p.readonly ? `<div class="sn dp">${esc(this._depText(p))}</div>` : ''}
               ${notes.length ? `<div class="sn">${notes.slice(0, 3).map(esc).join('<br>')}${notes.length > 3 ? ' …' : ''}</div>` : ''}
             </div>`;
-        }).join('') : `<div class="msg">${t('no_plans')}</div>`;
+        }).join('') : `<div class="msg">${t(this._emptyText())}</div>`;
       }
       this.shadowRoot.innerHTML = `
         <style>${CARD_CSS}</style>
@@ -2041,7 +2047,7 @@
           const p = (this._plans || []).find((x) => x.key === el.dataset.k);
           const hit = el.classList.contains('sk') ? this._barAt(e) : null;
           if (hit) this._toggleBar(el.dataset.k, hit.day, hit.idx);
-          else if (p) this.openEditor(p);
+          else if (p && this._canEdit) this.openEditor(p);
         };
         el.onkeydown = (e) => {
           if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.dataset || e.target.dataset.b == null) return;
@@ -2162,6 +2168,24 @@
     }
   }
 
+  /** shows one plan to switch and skip it, creating and editing stays in the big card */
+  class ScheduleBarsPlanCard extends ScheduleBarsCard {
+    static getStubConfig() { return { plan: '' }; }
+    static getConfigElement() { return document.createElement('schedule-bars-plan-card-editor'); }
+
+    get _canEdit() { return false; }
+    setConfig(config) {
+      const c = config || {};
+      super.setConfig({
+        type: c.type, title: c.title, plan: c.plan, language: c.language, view: c.view === 'week' ? 'week' : 'compact',
+        show_add: false, show_toggle: c.show_toggle !== false, allow_skip: c.allow_skip === true,
+      });
+    }
+    getCardSize() { return 2; }
+    _filtered() { return this._config.plan ? super._filtered() : []; }
+    _emptyText() { return this._config.plan ? 'plan_gone' : 'pick_plan'; }
+  }
+
   // ------------------------------------------------------------------ visual card editor
   const DOMAIN_LABELS = {
     light: 'Light', switch: 'Switch', cover: 'Cover', climate: 'Climate', fan: 'Fan', valve: 'Valve', input_boolean: 'Input boolean',
@@ -2217,28 +2241,35 @@
       ];
     }
 
+    _label(name) { return this.t(`cfg_${name}`); }
+
+    /** remove defaults, only changed options are stored */
+    _clean(v) {
+      for (const k of ['entities', 'domains', 'tags']) {
+        v[k] = asList(v[k]).filter((x) => x.trim());
+        if (!v[k].length) delete v[k];
+      }
+      if (!v.title) delete v.title;
+      if (v.snap != null) v.snap = Number(v.snap);
+      if (v.snap === 15) delete v.snap;
+      if (v.show_add !== false) delete v.show_add;
+      if (v.show_toggle !== false) delete v.show_toggle;
+      if (v.allow_skip !== true) delete v.allow_skip;
+      if (v.view !== 'compact') delete v.view;
+      if (!v.plan) delete v.plan;
+      return v;
+    }
+
     _render() {
       if (!this._hass || !this._config) return;
       if (!this._form) {
         this._form = document.createElement('ha-form');
-        this._form.computeLabel = (s) => this.t(`cfg_${s.name}`);
+        this._form.computeLabel = (s) => this._label(s.name);
         this._form.addEventListener('value-changed', (e) => {
           e.stopPropagation();
           this._raw = Object.assign({}, e.detail.value);
           this._form.data = this._raw;
-          const v = Object.assign({}, e.detail.value);
-          for (const k of ['entities', 'domains', 'tags']) {
-            v[k] = asList(v[k]).filter((x) => x.trim());
-            if (!v[k].length) delete v[k];
-          }
-          if (!v.title) delete v.title;
-          if (v.snap != null) v.snap = Number(v.snap);
-          if (v.snap === 15) delete v.snap;
-          if (v.show_add !== false) delete v.show_add;
-          if (v.show_toggle !== false) delete v.show_toggle;
-          if (v.allow_skip !== true) delete v.allow_skip;
-          if (v.view !== 'compact') delete v.view;
-          if (!v.plan) delete v.plan;
+          const v = this._clean(Object.assign({}, e.detail.value));
           const order = ['type', 'title', 'view', 'plan', 'entities', 'domains', 'tags', 'snap', 'show_add', 'allow_skip', 'show_toggle'];
           const o = {};
           for (const k of order) if (k in v) o[k] = v[k];
@@ -2253,11 +2284,40 @@
       this._form.hass = this._hass;
       this._form.schema = this._schema();
       if (this._raw) return;
-      this._form.data = Object.assign({}, c, {
+      this._form.data = this._data(c);
+    }
+
+    _data(c) {
+      return Object.assign({}, c, {
         entities: asList(c.entities), domains: asList(c.domains), tags: asList(c.tags),
         snap: String(c.snap || 15), show_add: c.show_add !== false,
         view: c.view === 'compact' ? 'compact' : 'week', plan: c.plan || '', allow_skip: c.allow_skip === true, show_toggle: c.show_toggle !== false,
       });
+    }
+  }
+
+  class SbcPlanConfigEditor extends SbcConfigEditor {
+    _label(name) { return name === 'plan' ? this.t('plan') : super._label(name); }
+    _schema() {
+      const all = super._schema();
+      const f = (n) => all.find((s) => s.name === n);
+      const options = f('plan').selector.select.options.filter((o) => o.value);
+      return [
+        { name: 'plan', selector: { select: { mode: 'dropdown', options } } }, f('view'), f('title'),
+        { name: 'show_toggle', selector: { boolean: {} } },
+        { name: 'allow_skip', selector: { boolean: {} } },
+      ];
+    }
+    _data(c) {
+      return Object.assign({}, c, { plan: c.plan || '', view: c.view === 'week' ? 'week' : 'compact', show_toggle: c.show_toggle !== false, allow_skip: c.allow_skip === true });
+    }
+    _clean(v) {
+      if (!v.plan) delete v.plan;
+      if (!v.title) delete v.title;
+      if (v.view !== 'week') delete v.view;
+      if (v.show_toggle !== false) delete v.show_toggle;
+      if (v.allow_skip !== true) delete v.allow_skip;
+      return v;
     }
   }
 
@@ -2268,11 +2328,20 @@
   if (typeof customElements !== 'undefined' && !customElements.get('schedule-bars-card')) {
     customElements.define('schedule-bars-card', ScheduleBarsCard);
     customElements.define('schedule-bars-card-editor', SbcConfigEditor);
+    customElements.define('schedule-bars-plan-card', ScheduleBarsPlanCard);
+    customElements.define('schedule-bars-plan-card-editor', SbcPlanConfigEditor);
     window.customCards = window.customCards || [];
     window.customCards.push({
       type: 'schedule-bars-card',
       name: 'Schedule Bars Card',
       description: 'Week schedule with draggable bars for the Scheduler Component',
+      preview: false,
+      documentationURL: 'https://github.com/SkaFUU/schedule-bars-card',
+    });
+    window.customCards.push({
+      type: 'schedule-bars-plan-card',
+      name: 'Schedule Bars Plan Card',
+      description: 'Shows one plan to switch and skip it, without creating or editing',
       preview: false,
       documentationURL: 'https://github.com/SkaFUU/schedule-bars-card',
     });

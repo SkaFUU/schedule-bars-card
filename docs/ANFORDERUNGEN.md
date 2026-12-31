@@ -34,6 +34,7 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **A4.4** Am Handy legt senkrechtes Scrollen über das Raster keinen Balken an und verschiebt keinen.
 - **A4.5** Am Handy öffnet der erste Tipp auf „Gerät hinzufügen“ nur die Liste und rollt sie ganz ins Bild, erst der zweite Tipp öffnet die Tastatur.
 - **A4.6** Aussehen und Bedienung folgen Home Assistant, hell und dunkel. Texte gibt es vollständig auf Deutsch und Englisch.
+- **A4.7** Eine zweite Karte „Schedule Bars Plan Card“ steht in der Kartenauswahl und zeigt genau einen Plan, der im visuellen Editor ausgewählt wird. Man kann ihn dort ein- und ausschalten (abschaltbar) und auf Wunsch aussetzen, ganz oder einzelne Balken. Anlegen und Bearbeiten geht nur in der großen Karte. Ohne Schalter und Aussetzen ist sie eine reine Anzeige, in der Antippen nichts ändert. Standard ist die Zeile von heute, auf Wunsch die ganze Woche. Änderungen am Plan erscheinen ohne Neuladen. „Steuern“ meint Ein/Aus und Aussetzen des Plans, nicht das direkte Schalten der Geräte (Annahme).
 
 ## 5 Bestehende Pläne und Veröffentlichung
 

@@ -9,7 +9,7 @@
     --divider-color:rgba(0,0,0,.12); --error-color:#db4437; --text-primary-color:#fff; --mdc-text-field-fill-color:#f5f5f5; }
   body.dark { --primary-text-color:#e1e1e1; --secondary-text-color:#9b9b9b; --card-background-color:#1c1c1c; --divider-color:rgba(225,225,225,.12); --mdc-text-field-fill-color:rgba(255,255,255,.05); background:#111 !important; }
   body { font-family: Roboto, system-ui, sans-serif; background:#f0f0f0; margin:0; padding:16px; }
-  schedule-bars-card { display:block; background: var(--card-background-color); border-radius: 12px; border: 1px solid var(--divider-color); color: var(--primary-text-color); }
+  schedule-bars-card, schedule-bars-plan-card { display:block; background: var(--card-background-color); border-radius: 12px; border: 1px solid var(--divider-color); color: var(--primary-text-color); }
   #wrap { max-width: 460px; margin: 0 auto; }
   #log { font: 12px monospace; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 16px; color:#555; }
 </style>
@@ -144,10 +144,12 @@ async function main() {
       }
       if (domain === 'switch') {
         for (const e of [].concat(data.entity_id)) states = { ...states, [e]: { ...states[e], state: service === 'turn_on' ? 'on' : 'off' } };
-        card.hass = { ...hass, states };
+        setHass();
       }
     },
   };
+  let one = null;
+  const setHass = () => { for (const c of [card, one]) if (c) c.hass = { ...hass, states }; };
   const card = document.createElement('schedule-bars-card');
   const cfg = { title: q.get('title') || 'Zeitpläne' };
   if (q.get('entities')) cfg.entities = q.get('entities').split(',');
@@ -161,7 +163,21 @@ async function main() {
   document.getElementById('wrap').appendChild(card);
   card.hass = hass;
   window.__card = card;
-  window.__setState = (e, state) => { states = { ...states, [e]: { ...states[e], state } }; card.hass = { ...hass, states }; };
+  window.__setState = (e, state) => { states = { ...states, [e]: { ...states[e], state } }; setHass(); };
+  // second card: one plan (one=tag, empty = no plan chosen)
+  if (q.has('one')) {
+    one = document.createElement('schedule-bars-plan-card');
+    one.style.marginTop = '16px';
+    const oc = { type: 'custom:schedule-bars-plan-card', show_add: true };
+    if (q.get('one')) oc.plan = q.get('one');
+    if (q.get('oneview')) oc.view = q.get('oneview');
+    if (q.get('onetitle')) oc.title = q.get('onetitle');
+    if (q.get('oneskip')) oc.allow_skip = true;
+    if (q.get('onenotoggle')) oc.show_toggle = false;
+    one.setConfig(oc);
+    document.getElementById('wrap').appendChild(one);
+    one.hass = hass;
+  }
 }
 </script>
 <script src="../schedule-bars-card.js"></script>

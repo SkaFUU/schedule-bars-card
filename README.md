@@ -22,6 +22,7 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
 - Enable / pause a plan with one toggle, shows the next change
 - **Skip** (optional): skip a plan today or until a date, or **tap a bar** to skip only this bar once (it turns grey), tap again to undo
 - **Compact view**: only today's row, for one plan or a few devices – small cards next to other cards
+- **Plan card**: a second card for a single plan, to see, switch and skip it anywhere on your dashboards
 - **Catches up on missed end actions**: if a device was offline at the end time, it is switched as soon as it is back (can be turned off per plan)
 - Manual switching keeps working – the schedule only acts at the times you set
 - Works for non-admin users (the Scheduler Component services have no admin check)
@@ -77,6 +78,30 @@ view: compact
 plan: sbc-abc123
 allow_skip: true
 ```
+
+## Card for one plan
+
+The **Schedule Bars Plan Card** shows a single plan. You can turn it on and off there and, if allowed, skip it. Creating and editing is only possible in the Schedule Bars Card.
+
+```yaml
+type: custom:schedule-bars-plan-card
+plan: sbc-abc123
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `plan` | – | The plan (its `sbc-…` tag, selectable in the card editor). Plans made with the Scheduler Card have no such tag until they are saved once in the Schedule Bars Card |
+| `view` | `compact` | `compact` = only today's row, `week` = all days |
+| `title` | – | Card title |
+| `show_toggle` | `true` | Show the on/off toggle |
+| `allow_skip` | `false` | Allow skipping the plan (⏸) or a bar (tap it) |
+| `language` | HA language | `de` or `en` |
+
+With `show_toggle: false` and without `allow_skip` the card is view only.
+
+Tip: to manage all plans in one place in the sidebar, create a dashboard (Settings → Dashboards → Add dashboard, “Show in sidebar”) and add the Schedule Bars Card there. Then put single plans on your other dashboards with the Plan Card.
+
+## Several cards
 
 Several cards on one dashboard, each with its own plans:
 
