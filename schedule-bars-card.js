@@ -1850,8 +1850,10 @@
     }
 
     /** shown again (e.g. view changed): the plans may have changed in the meantime */
-    connectedCallback() { if (this._hass && !this._unsub) { this._subscribe(); this._load(); } }
+    connectedCallback() { if (this._hass && (!this._unsub || this._tries)) this._reconnect(); }
     disconnectedCallback() {
+      clearTimeout(this._retryT);
+      this._retryT = null;
       if (this._conn) { this._conn.removeEventListener('ready', this._onReady); this._conn = null; }
       if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = null; }
     }
@@ -1865,16 +1867,42 @@
 
     _subscribe() {
       if (!this._hass || !this._hass.connection) return;
-      this._unsub = this._hass.connection.subscribeMessage(() => {
+      this._subOk = false;
+      // resubscribe: false, because after a restart of Home Assistant the scheduler may not be ready when the connection is
+      const sub = this._hass.connection.subscribeMessage(() => {
         clearTimeout(this._reloadT);
         this._reloadT = setTimeout(() => this._load(), 400);
-      }, { type: 'scheduler_updated' }).catch(() => null);
+      }, { type: 'scheduler_updated' }, { resubscribe: false }).then((u) => {
+        if (this._unsub !== sub) { u(); return null; } // replaced or removed in the meantime
+        this._subOk = true;
+        return u;
+      }).catch(() => {
+        if (this._unsub === sub) { this._unsub = null; this._retry(); }
+        return null;
+      });
+      this._unsub = sub;
       // connection was lost (e.g. phone in standby): changes in this time were missed
       if (!this._conn && this._hass.connection.addEventListener) {
         this._conn = this._hass.connection;
-        this._onReady = () => this._load();
+        // the server has dropped the old subscription together with the connection
+        this._onReady = () => { this._unsub = null; this._tries = 0; this._reconnect(); };
         this._conn.addEventListener('ready', this._onReady);
       }
+    }
+
+    _reconnect() {
+      if (!this._unsub) this._subscribe();
+      this._load();
+    }
+
+    /** the scheduler does not answer (e.g. Home Assistant is starting): try again until it does */
+    _retry() {
+      if (this._retryT) return;
+      this._tries = (this._tries || 0) + 1;
+      this._retryT = setTimeout(() => {
+        this._retryT = null;
+        if (this.isConnected) this._reconnect();
+      }, [5, 5, 5, 10, 20, 40][this._tries - 1] * 1000 || 60000);
     }
 
     async _load() {
@@ -1883,8 +1911,11 @@
         this._error = null;
         this._plans = buildPlans(items);
         this._day = todayStr();
+        if (this._subOk) { clearTimeout(this._retryT); this._retryT = null; this._tries = 0; }
       } catch (e) {
-        this._error = e && e.code === 'unknown_command' ? this.t('no_component') : ((e && e.message) || String(e));
+        // plans that are already shown stay visible
+        if (!this._plans) this._error = e && e.code === 'unknown_command' ? this.t('no_component') : ((e && e.message) || String(e));
+        this._retry();
       }
       this._renderSoon();
     }
@@ -2187,9 +2218,15 @@
     }
 
     async _toggle(key, on) {
-      const p = (this._plans || []).find((x) => x.key === key);
-      if (!p) return;
-      await this._hass.callService('switch', on ? 'turn_on' : 'turn_off', { entity_id: p.schedules.map((s) => s.entity_id) });
+      try {
+        // skipping a bar elsewhere may have added a schedule to the plan
+        const p = await this._fresh(key);
+        if (p) await this._hass.callService('switch', on ? 'turn_on' : 'turn_off', { entity_id: p.schedules.map((s) => s.entity_id) });
+        else this._render();
+      } catch (e) {
+        window.alert((e && (e.message || e.code)) || String(e));
+        this._render();
+      }
     }
 
     /** pause a whole plan until a date (scheduler start_date), null = resume */

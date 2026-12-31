@@ -739,6 +739,37 @@ try {
   await sleep(300);
   check('reconnected: new plan', before === 330 && (await left()) === 720, [before, await left()]);
 
+  // Home Assistant restarted: connection is back before the scheduler
+  const lefts = () => evalJs(`[${CARD}, ${ONE}].map((r) => r.querySelector('.msg') ? r.querySelector('.msg').textContent : Math.round(parseFloat(r.querySelector('.tk .b').style.left) * 14.4)).join()`);
+  await open('lang=de&view=compact&plan=sbc-demo2&one=sbc-demo2');
+  await evalJs(`window.__noSched = true; window.__subs.length = 0; window.__hass.connection.dispatchEvent(new Event('ready'))`);
+  await sleep(300);
+  await evalJs('window.__noSched = false');
+  await edit('10:00:00', '11:00:00');
+  await sleep(500);
+  const miss = await lefts();
+  await sleep(5000);
+  check('restart: plans stay visible and are loaded again later', miss === '330,330' && (await lefts()) === '600,600', [miss, await lefts()]);
+  await edit('12:00:00', '13:00:00');
+  await sleep(700);
+  check('restart: later changes arrive, one subscription per card', (await lefts()) === '720,720' && (await evalJs('window.__subs.length')) === 2, [await lefts(), await evalJs('window.__subs.length')]);
+  await open('lang=de&view=compact&plan=sbc-demo2&one=sbc-demo2&nosched=1');
+  const none = await lefts();
+  await evalJs('window.__noSched = false');
+  await sleep(5500);
+  check('scheduler missing at the start: message, then the plans', none.includes('nicht gefunden') && (await lefts()) === '330,330' && (await evalJs('window.__subs.length')) === 2, [none, await lefts()]);
+
+  // switch in a card that does not know yet that skipping has added a second schedule
+  await open('lang=de&view=compact&plan=sbc-demo2&skip=1&one=sbc-demo2');
+  await evalJs('window.__subs.length = 0');
+  await evalJs(press(CARD, 1));
+  await sleep(700);
+  await evalJs(`window.__calls.length = 0; ${ONE}.querySelector('[data-tg]').click()`);
+  await sleep(300);
+  const swc = await evalJs('window.__calls');
+  const parts = JSON.parse(await stored()).length;
+  check('switch: turns off all schedules of the plan', parts === 2 && swc.length === 1 && swc[0].service === 'turn_off' && swc[0].data.entity_id.length === 2, [parts, swc]);
+
   await open('lang=de&one=sbc-demo1&oneview=week&onetitle=Kaffee');
   const o2 = await evalJs(`[${ONE}.querySelector('h1').textContent, [...${ONE}.querySelectorAll('.tl')].map((x) => x.textContent).join('/')]`);
   check('plan card: week view and title', JSON.stringify(o2) === '["Kaffee","Mo–Fr/Sa–So"]', o2);

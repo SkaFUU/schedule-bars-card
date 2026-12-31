@@ -107,6 +107,7 @@ window.__calls = [];
 
 async function main() {
   const q = new URLSearchParams(location.search);
+  window.__noSched = q.has('nosched'); // scheduler not (yet) available
   if (q.get('dark')) document.body.classList.add('dark');
   let states = DEMO_STATES, items = DEMO_ITEMS;
   if (q.get('rule')) items = items.concat(DEMO_RULE);
@@ -130,11 +131,11 @@ async function main() {
   const hass = {
     language: q.get('lang') || 'de', locale: { language: q.get('lang') || 'de' },
     get states() { return states; },
-    connection: Object.assign(new EventTarget(), { subscribeMessage: async (cb) => { subs.push(cb); return () => { subs.splice(subs.indexOf(cb), 1); }; } }),
+    connection: Object.assign(new EventTarget(), { subscribeMessage: async (cb) => { if (window.__noSched) throw { code: 'unknown_command' }; subs.push(cb); return () => { subs.splice(subs.indexOf(cb), 1); }; } }),
     themes: { darkMode: !!q.get('dark') },
     config: { unit_system: { temperature: '°C' } },
     formatEntityState: (st, v = st.state) => ((q.get('lang') || 'de') === 'de' ? { on: 'Ein', off: 'Aus', open: 'Offen', closed: 'Geschlossen', heat: 'Heizen', unavailable: 'Nicht verfügbar' } : { on: 'On', off: 'Off', open: 'Open', closed: 'Closed', heat: 'Heat', unavailable: 'Unavailable' })[v] || v,
-    callWS: async (msg) => { if (window.__delay) await new Promise((r) => setTimeout(r, window.__delay)); if (msg.type === 'scheduler') return JSON.parse(JSON.stringify(q.get('data') ? items : items.map(withNext))); throw { code: 'unknown_command' }; },
+    callWS: async (msg) => { if (window.__delay) await new Promise((r) => setTimeout(r, window.__delay)); if (msg.type === 'scheduler' && !window.__noSched) return JSON.parse(JSON.stringify(q.get('data') ? items : items.map(withNext))); throw { code: 'unknown_command' }; },
     callService: async (domain, service, data) => {
       window.__calls.push({ domain, service, data: JSON.parse(JSON.stringify(data)) });
       log('callService', domain + '.' + service, data);
