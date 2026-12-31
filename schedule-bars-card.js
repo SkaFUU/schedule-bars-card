@@ -1771,7 +1771,7 @@
       } catch (e) {
         btn.disabled = false;
         btn.textContent = this.t('save');
-        this.root.getElementById('err').textContent = (e && (e.message || e.code)) || String(e);
+        this.root.getElementById('err').textContent = this.card._errText(e);
       }
     }
 
@@ -1782,7 +1782,7 @@
         await this.card.deletePlan(this.plan);
         this.close();
       } catch (e) {
-        this.root.getElementById('err').textContent = (e && (e.message || e.code)) || String(e);
+        this.root.getElementById('err').textContent = this.card._errText(e);
       }
     }
   }
@@ -1822,10 +1822,15 @@
       this._pending = !!this._press || !!(act && act.type === 'date');
       if (!this._pending) this._render();
     }
-    _alert(e) {
-      // 3 = connection lost
-      window.alert(e && (e === 3 || e.code === 3 || e.code === 'unknown_command') ? this.t('not_ready') : (e && (e.message || e.code)) || String(e));
+    /** readable text for every error of a call to Home Assistant */
+    _errText(e) {
+      const x = (e && typeof e === 'object' && e.error) || e; // lost while a call is running: { success: false, error: { code: 3 } }
+      const code = x && typeof x === 'object' ? x.code : x;
+      // 1, 3 = no connection; the others = the scheduler or its services are not there (yet)
+      if ([1, 3, 'unknown_command', 'not_found', 'service_not_found'].includes(code)) return this.t('not_ready');
+      return typeof x === 'string' && x ? x : (x && x.message) || (typeof code === 'string' && code) || this.t('not_ready');
     }
+    _alert(e) { window.alert(this._errText(e)); }
 
     _dark() { const h = this._hass; return !!(h && h.themes && h.themes.darkMode); }
     lang() { return String((this._config && this._config.language) || (this._hass && ((this._hass.locale && this._hass.locale.language) || this._hass.language)) || 'en').slice(0, 2); }
@@ -1920,7 +1925,7 @@
         if (this._subOk) { clearTimeout(this._retryT); this._retryT = null; this._tries = 0; }
       } catch (e) {
         // plans that are already shown stay visible
-        if (!this._plans) this._error = e && e.code === 'unknown_command' ? this.t('no_component') : ((e && e.message) || String(e));
+        if (!this._plans) this._error = e && e.code === 'unknown_command' ? this.t('no_component') : this._errText(e);
         this._retry();
       }
       this._renderSoon();

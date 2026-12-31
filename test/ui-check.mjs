@@ -840,6 +840,41 @@ try {
   await sleep(200);
   const nr = await evalJs(`[window.__msg.join(), window.__calls.length, ${CARD}.querySelector('[data-tg]').checked]`);
   check('scheduler not available: message', nr[0].startsWith('Der Scheduler antwortet gerade nicht') && nr[1] === 0 && nr[2], nr);
+  // every way a call can fail, in all places that show it
+  const errs = { lost: '3', during: "{ type: 'result', success: false, error: { code: 3, message: 'Connection lost' } }", service: "{ code: 'not_found', message: 'Service scheduler.edit not found.' }", other: "{ code: 'invalid_format', message: 'Text from Home Assistant' }", empty: '{}' };
+  const place = {
+    toggle: `${CARD}.querySelector('[data-tg]').click()`,
+    skip: `${CARD}.querySelector('.tk .b').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`,
+    pause: `${CARD}.querySelector('[data-sk]').click(); ${CARD}.querySelector('[data-sa="today"]').click()`,
+    edit: `${CARD}.querySelector('.pn').click()`,
+    save: `window.__card.openEditor(window.__card._plans.find((p) => p.tag === 'sbc-demo2')); ${ED}.getElementById('save').click()`,
+    remove: `window.__card.openEditor(window.__card._plans.find((p) => p.tag === 'sbc-demo2')); ${ED}.getElementById('del').click()`,
+    load: 'window.__card._plans = null; window.__card._load()',
+  };
+  for (const lang of ['de', 'en']) {
+    const bad = [];
+    for (const [pn, action] of Object.entries(place)) {
+      await open(`lang=${lang}&plan=sbc-demo2&skip=1`);
+      for (const [en, err] of Object.entries(errs)) {
+        const txt = await evalJs(`(async () => {
+          let m = ''; window.alert = (x) => { m += x; }; window.confirm = () => true;
+          const c = window.__card, fail = async () => { throw ${err}; };
+          c.hass = { ...window.__hass, callWS: fail, callService: fail };
+          ${action};
+          await new Promise((r) => setTimeout(r, 30));
+          const er = ${ED} && ${ED}.getElementById('err').textContent;
+          const msg = c._error; c._error = null;
+          if (c._editor) c._editor.close();
+          c.hass = window.__hass; await c._load();
+          return m || er || msg || '';
+        })()`);
+        const want = en === 'other' ? 'Text from Home Assistant' : lang === 'de' ? 'Der Scheduler antwortet gerade nicht. Bitte gleich noch einmal versuchen.' : 'The scheduler is not responding right now. Please try again in a moment.';
+        if (txt !== want) bad.push([pn, en, txt]);
+      }
+    }
+    check('errors are readable everywhere, ' + lang, !bad.length, bad);
+  }
+  await open('lang=de&plan=sbc-demo2&skip=1');
   // plans are loaded again while a date is being picked
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await evalJs(`window.__noSched = false; ${CARD}.querySelector('[data-sk]').click(); window.__date = ${CARD}.querySelector('input[type=date]'); window.__date.focus()`);
