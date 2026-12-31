@@ -1,5 +1,5 @@
 // Headless UI check with Chrome/Edge via CDP (no dependencies).
-// node test/ui-check.mjs [outDir]   env: PART=1|2|3 (run one part, all can run in parallel), DATA_DIR (optional real data, served at /data), BROWSER
+// node test/ui-check.mjs [outDir]   env: PART=1|2|3|4 (run one part, all can run in parallel), DATA_DIR (optional real data, served at /data), BROWSER
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -449,7 +449,14 @@ try {
   await tapBar('Coffee', 1);
   bi = await barInfo('Coffee');
   check('week view: only the weekend bar is skipped', JSON.stringify(bi[0]) === '[false,true]', bi);
-  await evalJs(`(() => { const c = window.__card, p = c._plans.find(x => x.name === 'Garden'), n = new Date(), m = n.getHours() * 60 + n.getMinutes(); p.days = p.days.map(() => [{ s: Math.max(0, m - 30), e: Math.min(1440, m + 30) }]); c._render(); })()`);
+  await evalJs(`(async () => {
+    const it = (await window.__hass.callWS({ type: 'scheduler' })).find((x) => x.schedule_id === 'bb22'), n = new Date(), m = n.getHours() * 60 + n.getMinutes();
+    const hm = (x) => String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0') + ':00';
+    const start = hm(Math.max(0, m - 30)), stop = hm(Math.min(1439, m + 30));
+    const act = (service) => [{ service, entity_id: 'switch.garden_pump', service_data: {} }];
+    await window.__hass.callService('scheduler', 'edit', { entity_id: it.entity_id, timeslots: [{ start, stop, actions: act('switch.turn_on') }, { start: stop, actions: act('switch.turn_off') }] });
+  })()`);
+  await sleep(600);
   tc = await tapBar('Garden', 0);
   check('running bar: skipped until tomorrow and ended now', tc.some((c) => c.data.start_date === tmr) && tc.at(-1).domain === 'switch' && tc.at(-1).service === 'turn_off' && tc.at(-1).data.entity_id === 'switch.garden_pump', tc.map((c) => [c.domain, c.service, c.data.start_date]));
   tc = await tapBar('Evening light', 0);
@@ -604,6 +611,9 @@ try {
   rc = await evalJs('window.__calls');
   check('rule: skip today', rc.length === 2 && rc.every((c) => c.service === 'edit' && c.data.start_date === tmr), rc.map((c) => c.data.start_date));
 
+  }
+
+  if (!PART || PART === '4') {
   // current state of the devices
   await viewport(520, 900);
   await open('lang=de&rule=1&one=sbc-demo4');
@@ -617,6 +627,9 @@ try {
   check('states: also in the plan card', (await pd(ONE))['Kitchen blind'] === 'Jetzt: Geschlossen, 0 %', await pd(ONE));
   await evalJs(`window.__setState('cover.kitchen_blind', 'closed', { current_position: 5 })`);
   check('states: follow a position change alone', (await pd(ONE))['Kitchen blind'] === 'Jetzt: Geschlossen, 5 %');
+  await evalJs(`window.__setState('climate.bathroom', 'heat_cool', { temperature: null, target_temp_low: 19, target_temp_high: 24 })`);
+  check('states: heating with a range', (await evalJs(`window.__card._devText('climate.bathroom')`)) === 'heat_cool, Soll 19–24 °C');
+  await evalJs(`window.__setState('climate.bathroom', 'heat', { temperature: 21.5 })`);
   const dt = await evalJs(`['climate.bathroom', 'script.watering', 'input_select.house_mode', 'switch.gone'].map((e) => window.__card._devText(e))`);
   check('states: heating with target, none for scripts and missing devices', JSON.stringify(dt) === '["Heizen, Soll 21,5 °C","","Away",""]', dt);
   await open('lang=en&one=sbc-demo4');
@@ -675,6 +688,48 @@ try {
   await sleep(900);
   const kept = await evalJs(`(async () => JSON.stringify((await window.__hass.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo2')).flatMap((x) => x.timeslots.map((s) => s.start))))()`);
   check('shown again: skipping keeps the change made elsewhere', kept.includes('10:00:00') && !kept.includes('05:30:00'), kept);
+  // slow connection: tapped before the new plan has arrived
+  const stored = () => evalJs(`(async () => { window.__delay = 0; return JSON.stringify((await window.__hass.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo2')).map((x) => [x.start_date ? 'skip' : '', ...x.timeslots.map((s) => s.start.slice(0, 5))].join(' ')).sort()); })()`);
+  const slow = async (root, query, action) => {
+    await open(query);
+    await evalJs(`window.__el = ${root}.host; window.__el.remove(); window.__calls.length = 0`);
+    await edit('10:00:00', '11:00:00');
+    await sleep(500);
+    await evalJs(`window.__delay = 700; document.getElementById('wrap').appendChild(window.__el)`);
+    await sleep(100);
+    const old = await evalJs(`Math.round(parseFloat(${root}.querySelector('.tk .b').style.left) * 14.4)`);
+    await evalJs(action);
+    await sleep(2600);
+    return [old, await stored(), await evalJs(`window.__calls.filter((c) => c.service !== 'edit' || c.data.timeslots.length !== 4).length + '/' + window.__calls.length`)];
+  };
+  const press = (root, i) => `[...${root}.querySelectorAll('.tk .b')][${i}].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`;
+  const Q1 = 'lang=de&plan=sbc-demo1&one=sbc-demo2&oneskip=1';
+  let slo = await slow(ONE, Q1, press(ONE, 1));
+  check('slow: skipping another bar keeps the change', slo[0] === 330 && slo[1].includes('10:00') && slo[1].includes('skip') && !slo[1].includes('05:30'), slo);
+  slo = await slow(ONE, Q1, press(ONE, 0));
+  check('slow: a bar that was changed elsewhere is not touched', slo[0] === 330 && slo[1].includes('10:00') && !slo[1].includes('skip') && !slo[1].includes('05:30') && (await left()) === 600 && !(await evalJs(`!!${ONE}.querySelector('.busy')`)), slo);
+  slo = await slow(ONE, Q1, `${ONE}.querySelector('.ic').click(); ${ONE}.querySelector('.skm button[data-sa="today"]').click()`);
+  check('slow: skipping the plan keeps the change', slo[0] === 330 && slo[1].includes('10:00') && slo[1].includes('skip') && !slo[1].includes('05:30'), slo);
+  slo = await slow(CARD, 'lang=de&view=compact&plan=sbc-demo2&skip=1', press(CARD, 1));
+  check('slow: same in the big card', slo[0] === 330 && slo[1].includes('10:00') && slo[1].includes('skip') && !slo[1].includes('05:30'), slo);
+  slo = await slow(CARD, 'lang=de&view=compact&plan=sbc-demo2', `${CARD}.querySelector('.pn').click()`);
+  const edBars = await evalJs(`${ED} ? ${ED}.querySelector('.col').textContent : null`);
+  check('slow: the editor opens with the new plan', slo[0] === 330 && !!edBars && edBars.includes('10:00') && !edBars.includes('05:30'), edBars);
+  // a device changes between press and release
+  await open('lang=de&plan=sbc-demo2&one=sbc-demo2');
+  const sw2 = await rectOf(ONE, '.tg');
+  const tgx = sw2.x + sw2.w / 2, tgy = sw2.y + sw2.h / 2;
+  await mouse('mouseMoved', tgx, tgy);
+  await mouse('mousePressed', tgx, tgy);
+  await evalJs(`window.__setState('switch.garden_pump', 'on')`);
+  await sleep(100);
+  await mouse('mouseReleased', tgx, tgy);
+  await sleep(300);
+  const pr = await evalJs(`[window.__calls.map((c) => c.service).join(), ${ONE}.querySelector('.pd').textContent]`);
+  check('press: click is kept while a device changes, state follows', JSON.stringify(pr) === '["turn_off","Garden pump: Ein"]', pr);
+  await evalJs(`window.__row = ${ONE}.querySelector('.plan'); window.__setState('cover.kitchen_blind', 'open', { current_position: 11 })`);
+  check('other plans do not rebuild the card', await evalJs(`window.__row === ${ONE}.querySelector('.plan')`));
+
   await open('lang=de&plan=sbc-demo1&one=sbc-demo2');
   await evalJs('window.__subs.length = 0');
   await edit('12:00:00', '13:00:00');

@@ -1794,8 +1794,28 @@
 
     setConfig(config) {
       this._config = Object.assign({ snap: 15, show_add: true, show_toggle: true, view: 'week' }, config || {});
-      if (!this.shadowRoot) this.attachShadow({ mode: 'open' });
+      if (!this.shadowRoot) {
+        this.attachShadow({ mode: 'open' });
+        this.shadowRoot.addEventListener('pointerdown', () => this._pressed());
+      }
       if (this._hass) this._render();
+    }
+
+    /** a rebuild between press and release would swallow the click, so it waits */
+    _pressed() {
+      if (this._press) return;
+      this._press = true;
+      const done = () => {
+        window.removeEventListener('pointerup', done, true);
+        window.removeEventListener('pointercancel', done, true);
+        setTimeout(() => { this._press = false; if (this._pending) this._renderSoon(); }, 50);
+      };
+      window.addEventListener('pointerup', done, true);
+      window.addEventListener('pointercancel', done, true);
+    }
+    _renderSoon() {
+      this._pending = !!this._press;
+      if (!this._press) this._render();
     }
 
     _dark() { const h = this._hass; return !!(h && h.themes && h.themes.darkMode); }
@@ -1826,7 +1846,7 @@
       const sig = this._sig();
       // do not rebuild while a date is being picked in the skip menu
       const busy = this._skipOpen && this.shadowRoot && this.shadowRoot.activeElement && this.shadowRoot.activeElement.tagName === 'INPUT';
-      if (sig !== this._lastSig && !busy) this._render();
+      if (sig !== this._lastSig && !busy) this._renderSoon();
     }
 
     /** shown again (e.g. view changed): the plans may have changed in the meantime */
@@ -1840,7 +1860,7 @@
 
     _sig() {
       if (!this._plans || !this._hass) return '';
-      return this._plans.map((p) => p.schedules.map((s) => (this._hass.states[s.entity_id] || {}).state).join(',') + (p.rule || p.dep ? `;${(this._hass.states[p.rule ? p.rule.sensor : p.dep.entity] || {}).state}` : '') + ';' + this._devStates(p).map((d) => `${d.name}:${d.state}`).join()).join('|') + '#' + Math.floor(Date.now() / 60000);
+      return this._filtered().map((p) => p.schedules.map((s) => (this._hass.states[s.entity_id] || {}).state).join(',') + (p.rule || p.dep ? `;${(this._hass.states[p.rule ? p.rule.sensor : p.dep.entity] || {}).state}` : '') + ';' + this._devStates(p).map((d) => `${d.name}:${d.state}`).join()).join('|') + '#' + Math.floor(Date.now() / 60000);
     }
 
     _subscribe() {
@@ -1866,7 +1886,16 @@
       } catch (e) {
         this._error = e && e.code === 'unknown_command' ? this.t('no_component') : ((e && e.message) || String(e));
       }
-      this._render();
+      this._renderSoon();
+    }
+
+    /** the plan as it is stored now: another card or device may have changed it since it was loaded */
+    async _fresh(key) {
+      const items = await this._hass.callWS({ type: 'scheduler' });
+      this._error = null;
+      this._plans = buildPlans(items);
+      this._day = todayStr();
+      return this._plans.find((p) => p.key === key) || null;
     }
 
     _filtered() {
@@ -1922,7 +1951,12 @@
         case 'cover': case 'valve': if (isNum(a.current_position)) extra = `${this._num(a.current_position)} %`; break;
         case 'light': if (st.state === 'on' && isNum(a.brightness)) extra = `${Math.max(1, Math.round((a.brightness / 255) * 100))} %`; break;
         case 'fan': if (st.state === 'on' && isNum(a.percentage)) extra = `${this._num(a.percentage)} %`; break;
-        case 'climate': case 'water_heater': if (st.state !== 'off' && isNum(a.temperature)) extra = `${this.t('state_target')} ${this._num(a.temperature)} ${((this._hass.config || {}).unit_system || {}).temperature || '°C'}`; break;
+        case 'climate': case 'water_heater': {
+          const target = isNum(a.temperature) ? this._num(a.temperature)
+            : isNum(a.target_temp_low) && isNum(a.target_temp_high) ? `${this._num(a.target_temp_low)}–${this._num(a.target_temp_high)}` : null;
+          if (st.state !== 'off' && target) extra = `${this.t('state_target')} ${target} ${((this._hass.config || {}).unit_system || {}).temperature || '°C'}`;
+          break;
+        }
         default:
       }
       return this._stateText(eid, st.state) + (extra ? `, ${extra}` : '');
@@ -2085,7 +2119,7 @@
           const p = (this._plans || []).find((x) => x.key === el.dataset.k);
           const hit = el.classList.contains('sk') ? this._barAt(e) : null;
           if (hit) this._toggleBar(el.dataset.k, hit.day, hit.idx);
-          else if (p && this._canEdit) this.openEditor(p);
+          else if (p && this._canEdit) this._edit(p.key);
         };
         el.onkeydown = (e) => {
           if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.dataset || e.target.dataset.b == null) return;
@@ -2109,23 +2143,42 @@
       return best && { day: Number(tk.dataset.d), idx: best.idx };
     }
 
+    async _edit(key) {
+      if (this._editor || this._opening) return;
+      this._opening = true;
+      try {
+        const p = await this._fresh(key);
+        this._render();
+        if (p) this.openEditor(p);
+      } catch (e) {
+        window.alert((e && (e.message || e.code)) || String(e));
+      }
+      this._opening = false;
+    }
+
     /** tap on a bar in the overview: skip it once / active again, on all days of its row */
     async _toggleBar(key, day, idx) {
       const p = (this._plans || []).find((x) => x.key === key);
       if (!p || p.readonly || this._busyKey) return;
-      const plan = clone(p);
-      const g = GROUPS[detectMode(p.days)].find((x) => x.includes(day));
       const bar = p.days[day][idx];
       if (!bar) return;
-      const from = bar.from ? null : nextFrom(g, bar);
-      for (const d of g) {
-        const b = plan.days[d][idx];
-        if (from) b.from = from; else delete b.from;
-      }
+      const row = (x) => GROUPS[detectMode(x.days)].find((y) => y.includes(day));
       this._busyKey = key;
       this._render();
       try {
-        await this.savePlan(plan);
+        const now = await this._fresh(key);
+        const i = now && !now.readonly && row(now).join() === row(p).join() ? now.days[day].findIndex((b) => b.s === bar.s && b.e === bar.e && !!b.pt === !!bar.pt && (b.from || '') === (bar.from || '')) : -1;
+        // the tapped bar was changed elsewhere: only show the new plan
+        if (i >= 0) {
+          const plan = clone(now);
+          const g = row(now);
+          const from = bar.from ? null : nextFrom(g, bar);
+          for (const d of g) {
+            const b = plan.days[d][i];
+            if (from) b.from = from; else delete b.from;
+          }
+          await this.savePlan(plan);
+        }
       } catch (e) {
         window.alert((e && (e.message || e.code)) || String(e));
       }
@@ -2145,7 +2198,9 @@
       if (!p || p.readonly) return;
       this._skipOpen = null;
       try {
-        await this.savePlan(Object.assign({}, p, { pause: date }));
+        const now = await this._fresh(key);
+        if (now && !now.readonly) await this.savePlan(Object.assign({}, now, { pause: date }));
+        else this._render();
       } catch (e) {
         window.alert((e && (e.message || e.code)) || String(e));
         this._render();

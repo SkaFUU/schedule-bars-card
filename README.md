@@ -160,6 +160,7 @@ Each plan is stored as one or more Scheduler Component schedules sharing a tag `
 
 The end slot lasts until one second before the next bar (e.g. `11:00:00`–`06:59:59`). While a slot is active, the Scheduler Component waits for unavailable devices and runs the action once they are back, so a missed “off” is caught up. If not all days have the same bars, the end slot lasts until midnight at most. The other side of this: “At end” also runs right away when a plan is saved, resumed or switched on outside of a bar. Turn off **Catch up on missed end actions** in the plan editor (tag `sbc_nohold`) to avoid that; the end action then only runs at the end time.
 
+- Before a plan is skipped or opened in the editor, its current version is loaded. If someone else changes the same plan while your editor is open, the last one to save wins.
 - Plans created before 0.5.0 are converted the next time they are saved.
 - Scripts, scenes, buttons and automation triggers are never caught up, they only run at the end time.
 - A device that comes back in the wrong state *after* the action has already run is not corrected.

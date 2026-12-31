@@ -8,7 +8,7 @@ Karte für Home Assistant, mit der man Zeitpläne durch Ziehen von Balken anlegt
 ## Befehle
 
 - `node test/model.test.js`: Modelltests
-- `node test/ui-check.mjs [Ausgabeordner]`: Oberfläche im unsichtbaren Browser gegen `test/preview.html`. Mit `PART=1`, `2` oder `3` in der Umgebung läuft nur ein Teil, die Teile können gleichzeitig laufen. Bei ausgelastetem Rechner scheitern einzelne Schritte an der Zeit, dann allein wiederholen.
+- `node test/ui-check.mjs [Ausgabeordner]`: Oberfläche im unsichtbaren Browser gegen `test/preview.html`. Mit `PART=1`, `2`, `3` oder `4` in der Umgebung läuft nur ein Teil, die Teile können gleichzeitig laufen. Bei ausgelastetem Rechner scheitern einzelne Schritte an der Zeit, dann allein wiederholen.
 
 ## Projektregeln
 

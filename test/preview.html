@@ -134,7 +134,7 @@ async function main() {
     themes: { darkMode: !!q.get('dark') },
     config: { unit_system: { temperature: '°C' } },
     formatEntityState: (st, v = st.state) => ((q.get('lang') || 'de') === 'de' ? { on: 'Ein', off: 'Aus', open: 'Offen', closed: 'Geschlossen', heat: 'Heizen', unavailable: 'Nicht verfügbar' } : { on: 'On', off: 'Off', open: 'Open', closed: 'Closed', heat: 'Heat', unavailable: 'Unavailable' })[v] || v,
-    callWS: async (msg) => { if (msg.type === 'scheduler') return JSON.parse(JSON.stringify(q.get('data') ? items : items.map(withNext))); throw { code: 'unknown_command' }; },
+    callWS: async (msg) => { if (window.__delay) await new Promise((r) => setTimeout(r, window.__delay)); if (msg.type === 'scheduler') return JSON.parse(JSON.stringify(q.get('data') ? items : items.map(withNext))); throw { code: 'unknown_command' }; },
     callService: async (domain, service, data) => {
       window.__calls.push({ domain, service, data: JSON.parse(JSON.stringify(data)) });
       log('callService', domain + '.' + service, data);
