@@ -1,5 +1,5 @@
 // Headless UI check with Chrome/Edge via CDP (no dependencies).
-// node test/ui-check.mjs [outDir]   env: PART=1|2|3|4 (run one part, all can run in parallel), DATA_DIR (optional real data, served at /data), BROWSER
+// node test/ui-check.mjs [outDir]   env: PART=1|2|3|4|5 (run one part, all can run in parallel), DATA_DIR (optional real data, served at /data), BROWSER
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -81,6 +81,15 @@ const ED = `document.querySelector('[data-sbc-editor]')?.shadowRoot`;
 const CARD = `document.querySelector('schedule-bars-card').shadowRoot`;
 const rectOf = (root, sel) => evalJs(`(() => { const e = ${root}.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
 const ONE = `document.querySelector('schedule-bars-plan-card').shadowRoot`;
+// change the plan sbc-demo2 like another device would do
+const edit = (start, stop) => evalJs(`(async () => {
+  const it = (await window.__hass.callWS({ type: 'scheduler' })).find((x) => x.schedule_id === 'bb22');
+  const slots = it.timeslots.map((s, i) => (i === 0 ? { ...s, start: '${start}', stop: '${stop}' } : i === 1 ? { ...s, start: '${stop}' } : s));
+  await window.__hass.callService('scheduler', 'edit', { entity_id: it.entity_id, timeslots: slots });
+})()`);
+const left = () => evalJs(`Math.round(parseFloat(${ONE}.querySelector('.tk .b').style.left) * 14.4)`);
+const stored = () => evalJs(`(async () => { window.__delay = 0; return JSON.stringify((await window.__hass.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo2')).map((x) => [x.start_date ? 'skip' : '', ...x.timeslots.map((s) => s.start.slice(0, 5))].join(' ')).sort()); })()`);
+const press = (root, i) => `[...${root}.querySelectorAll('.tk .b')][${i}].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`;
 const colY = (r, min) => r.y + (min / 1440) * r.h;
 
 await send('Page.enable');
@@ -669,12 +678,6 @@ try {
   await sleep(900);
   check('plan card: skip today', (await evalJs(`${ONE}.querySelector('.ps').textContent`)).includes('ausgesetzt'), await evalJs(`${ONE}.querySelector('.ps').textContent`));
   // hidden or offline while the plan is changed elsewhere: no old plan may be shown or saved
-  const edit = (start, stop) => evalJs(`(async () => {
-    const it = (await window.__hass.callWS({ type: 'scheduler' })).find((x) => x.schedule_id === 'bb22');
-    const slots = it.timeslots.map((s, i) => (i === 0 ? { ...s, start: '${start}', stop: '${stop}' } : i === 1 ? { ...s, start: '${stop}' } : s));
-    await window.__hass.callService('scheduler', 'edit', { entity_id: it.entity_id, timeslots: slots });
-  })()`);
-  const left = () => evalJs(`Math.round(parseFloat(${ONE}.querySelector('.tk .b').style.left) * 14.4)`);
   await open('lang=de&plan=sbc-demo1&one=sbc-demo2&oneskip=1');
   await evalJs(`window.__one = document.querySelector('schedule-bars-plan-card'); window.__n = window.__subs.length; window.__one.remove()`);
   await sleep(100);
@@ -689,7 +692,6 @@ try {
   const kept = await evalJs(`(async () => JSON.stringify((await window.__hass.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo2')).flatMap((x) => x.timeslots.map((s) => s.start))))()`);
   check('shown again: skipping keeps the change made elsewhere', kept.includes('10:00:00') && !kept.includes('05:30:00'), kept);
   // slow connection: tapped before the new plan has arrived
-  const stored = () => evalJs(`(async () => { window.__delay = 0; return JSON.stringify((await window.__hass.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo2')).map((x) => [x.start_date ? 'skip' : '', ...x.timeslots.map((s) => s.start.slice(0, 5))].join(' ')).sort()); })()`);
   const slow = async (root, query, action) => {
     await open(query);
     await evalJs(`window.__el = ${root}.host; window.__el.remove(); window.__calls.length = 0`);
@@ -702,7 +704,6 @@ try {
     await sleep(2600);
     return [old, await stored(), await evalJs(`window.__calls.filter((c) => c.service !== 'edit' || c.data.timeslots.length !== 4).length + '/' + window.__calls.length`)];
   };
-  const press = (root, i) => `[...${root}.querySelectorAll('.tk .b')][${i}].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`;
   const Q1 = 'lang=de&plan=sbc-demo1&one=sbc-demo2&oneskip=1';
   let slo = await slow(ONE, Q1, press(ONE, 1));
   check('slow: skipping another bar keeps the change', slo[0] === 330 && slo[1].includes('10:00') && slo[1].includes('skip') && !slo[1].includes('05:30'), slo);
@@ -738,37 +739,6 @@ try {
   await evalJs(`window.__hass.connection.dispatchEvent(new Event('ready'))`);
   await sleep(300);
   check('reconnected: new plan', before === 330 && (await left()) === 720, [before, await left()]);
-
-  // Home Assistant restarted: connection is back before the scheduler
-  const lefts = () => evalJs(`[${CARD}, ${ONE}].map((r) => r.querySelector('.msg') ? r.querySelector('.msg').textContent : Math.round(parseFloat(r.querySelector('.tk .b').style.left) * 14.4)).join()`);
-  await open('lang=de&view=compact&plan=sbc-demo2&one=sbc-demo2');
-  await evalJs(`window.__noSched = true; window.__subs.length = 0; window.__hass.connection.dispatchEvent(new Event('ready'))`);
-  await sleep(300);
-  await evalJs('window.__noSched = false');
-  await edit('10:00:00', '11:00:00');
-  await sleep(500);
-  const miss = await lefts();
-  await sleep(5000);
-  check('restart: plans stay visible and are loaded again later', miss === '330,330' && (await lefts()) === '600,600', [miss, await lefts()]);
-  await edit('12:00:00', '13:00:00');
-  await sleep(700);
-  check('restart: later changes arrive, one subscription per card', (await lefts()) === '720,720' && (await evalJs('window.__subs.length')) === 2, [await lefts(), await evalJs('window.__subs.length')]);
-  await open('lang=de&view=compact&plan=sbc-demo2&one=sbc-demo2&nosched=1');
-  const none = await lefts();
-  await evalJs('window.__noSched = false');
-  await sleep(5500);
-  check('scheduler missing at the start: message, then the plans', none.includes('nicht gefunden') && (await lefts()) === '330,330' && (await evalJs('window.__subs.length')) === 2, [none, await lefts()]);
-
-  // switch in a card that does not know yet that skipping has added a second schedule
-  await open('lang=de&view=compact&plan=sbc-demo2&skip=1&one=sbc-demo2');
-  await evalJs('window.__subs.length = 0');
-  await evalJs(press(CARD, 1));
-  await sleep(700);
-  await evalJs(`window.__calls.length = 0; ${ONE}.querySelector('[data-tg]').click()`);
-  await sleep(300);
-  const swc = await evalJs('window.__calls');
-  const parts = JSON.parse(await stored()).length;
-  check('switch: turns off all schedules of the plan', parts === 2 && swc.length === 1 && swc[0].service === 'turn_off' && swc[0].data.entity_id.length === 2, [parts, swc]);
 
   await open('lang=de&one=sbc-demo1&oneview=week&onetitle=Kaffee');
   const o2 = await evalJs(`[${ONE}.querySelector('h1').textContent, [...${ONE}.querySelectorAll('.tl')].map((x) => x.textContent).join('/')]`);
@@ -811,6 +781,77 @@ try {
   await open('lang=en');
   check('english labels', (await evalJs(`${CARD}.textContent`)).includes('New plan'));
 
+  }
+
+  // ---------- restart, states of the scheduler
+  if (!PART || PART === '5') {
+  await viewport(520, 900);
+  // Home Assistant restarted: connection is back before the scheduler
+  const lefts = () => evalJs(`[${CARD}, ${ONE}].map((r) => r.querySelector('.msg') ? r.querySelector('.msg').textContent : Math.round(parseFloat(r.querySelector('.tk .b').style.left) * 14.4)).join()`);
+  await open('lang=de&view=compact&plan=sbc-demo2&one=sbc-demo2');
+  await evalJs(`window.__noSched = true; window.__subs.length = 0; window.__hass.connection.dispatchEvent(new Event('ready'))`);
+  await sleep(300);
+  await evalJs('window.__noSched = false');
+  await edit('10:00:00', '11:00:00');
+  await sleep(500);
+  const miss = await lefts();
+  await sleep(5000);
+  check('restart: plans stay visible and are loaded again later', miss === '330,330' && (await lefts()) === '600,600', [miss, await lefts()]);
+  await edit('12:00:00', '13:00:00');
+  await sleep(700);
+  check('restart: later changes arrive, one subscription per card', (await lefts()) === '720,720' && (await evalJs('window.__subs.length')) === 2, [await lefts(), await evalJs('window.__subs.length')]);
+  await open('lang=de&view=compact&plan=sbc-demo2&one=sbc-demo2&nosched=1');
+  const none = await lefts();
+  await evalJs('window.__noSched = false');
+  await sleep(5500);
+  check('scheduler missing at the start: message, then the plans', none.includes('nicht gefunden') && (await lefts()) === '330,330' && (await evalJs('window.__subs.length')) === 2, [none, await lefts()]);
+
+  // switch in a card that does not know yet that skipping has added a second schedule
+  await open('lang=de&view=compact&plan=sbc-demo2&skip=1&one=sbc-demo2');
+  await evalJs('window.__subs.length = 0');
+  await evalJs(press(CARD, 1));
+  await sleep(700);
+  await evalJs(`window.__calls.length = 0; ${ONE}.querySelector('[data-tg]').click()`);
+  await sleep(300);
+  const swc = await evalJs('window.__calls');
+  const parts = JSON.parse(await stored()).length;
+  check('switch: turns off all schedules of the plan', parts === 2 && swc.length === 1 && swc[0].service === 'turn_off' && swc[0].data.entity_id.length === 2, [parts, swc]);
+
+  // states of the scheduler other than on/off
+  const act = [];
+  for (const s of ['triggered', 'unknown', 'unavailable', 'completed']) {
+    await open('lang=de&plan=sbc-demo2&skip=1&one=sbc-demo2&oneskip=1');
+    await evalJs(`window.__setState('switch.schedule_garden', '${s}')`);
+    act.push(await evalJs(`[${CARD}, ${ONE}].map((r) => r.querySelector('[data-tg]').checked && !!r.querySelector('[data-sk]') && !r.querySelector('.plan.off') && r.querySelector('.ps').textContent !== 'pausiert' && /^(Start|Ende) (heute|morgen)/.test(r.querySelector('.ps').textContent)).join()`));
+    await evalJs(`${ONE}.querySelector('[data-tg]').click()`);
+    await sleep(100);
+    act.push(await evalJs(`window.__calls.map((c) => c.service).join() + ${ONE}.querySelector('[data-tg]').checked`));
+  }
+  check('active plan: triggered, unknown, unavailable, completed count as on', act.every((x, i) => x === (i % 2 ? 'turn_offfalse' : 'true,true')), act);
+  await open('lang=de&plan=sbc-demo3');
+  await evalJs(`window.__setState('switch.schedule_evening_light', 'unknown')`);
+  check('disabled plan: stays off after a restart', await evalJs(`!${CARD}.querySelector('[data-tg]').checked`));
+  const nx = await evalJs(`(() => { const p = JSON.parse(JSON.stringify(window.__card._plans.find((x) => x.tag === 'sbc-demo2'))); const it = p.schedules[0].item; const n = Date.now(); it.timestamps = [n - 20000, n + 3600000, n + 7200000, n + 9000000].map((x) => new Date(x).toISOString()); it.next_entries = [0, 1, 2, 3]; return window.__card._next(p); })()`);
+  check('next change: not the one that has just happened', nx.startsWith('Ende '), nx);
+
+  // scheduler not available: readable message, nothing is switched
+  await open('lang=de&plan=sbc-demo2&skip=1');
+  await evalJs(`window.__msg = []; window.alert = (m) => window.__msg.push(m); window.__noSched = true; ${CARD}.querySelector('[data-tg]').click()`);
+  await sleep(200);
+  const nr = await evalJs(`[window.__msg.join(), window.__calls.length, ${CARD}.querySelector('[data-tg]').checked]`);
+  check('scheduler not available: message', nr[0].startsWith('Der Scheduler antwortet gerade nicht') && nr[1] === 0 && nr[2], nr);
+  // plans are loaded again while a date is being picked
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await evalJs(`window.__noSched = false; ${CARD}.querySelector('[data-sk]').click(); window.__date = ${CARD}.querySelector('input[type=date]'); window.__date.focus()`);
+  await evalJs('window.__subs.length = 0');
+  await edit('10:00:00', '11:00:00');
+  await evalJs(`window.__hass.connection.dispatchEvent(new Event('ready'))`);
+  await sleep(300);
+  const cl = () => evalJs(`Math.round(parseFloat(${CARD}.querySelector('.tk .b').style.left) * 14.4)`);
+  const kd = [await evalJs(`window.__date === ${CARD}.querySelector('input[type=date]')`), await cl()];
+  await evalJs('window.__date.blur()');
+  await sleep(100);
+  check('skip menu: date field is kept, the new plan follows', kd[0] && kd[1] === 330 && (await cl()) === 600, [kd, await cl()]);
   }
 
   // ---------- start actions depend on a state

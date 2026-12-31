@@ -70,6 +70,7 @@
       readonly: 'Dieser Plan kann hier nicht bearbeitet werden ({reason}). Bitte mit der Scheduler Card bearbeiten.',
       ro_time: 'Zeiten mit Sonnenstand', ro_cond: 'Bedingungen', ro_overlap: 'überschneidende Tage',
       saving: 'Speichere …', loading: 'Lade Zeitpläne …',
+      not_ready: 'Der Scheduler antwortet gerade nicht. Bitte gleich noch einmal versuchen.',
       no_component: 'Scheduler Component nicht gefunden. Bitte zuerst installieren (HACS → „Scheduler“).',
       paused: 'pausiert', today: 'heute', tomorrow: 'morgen', plan: 'Plan', next: 'nächster Wechsel',
       no_next: 'kein Termin',
@@ -133,6 +134,7 @@
       readonly: 'This plan cannot be edited here ({reason}). Please edit it with the Scheduler Card.',
       ro_time: 'sun-based times', ro_cond: 'conditions', ro_overlap: 'overlapping days',
       saving: 'Saving …', loading: 'Loading schedules …',
+      not_ready: 'The scheduler is not responding right now. Please try again in a moment.',
       no_component: 'Scheduler Component not found. Please install it first (HACS → “Scheduler”).',
       paused: 'paused', today: 'today', tomorrow: 'tomorrow', plan: 'Plan', next: 'next change',
       no_next: 'nothing scheduled',
@@ -1797,6 +1799,7 @@
       if (!this.shadowRoot) {
         this.attachShadow({ mode: 'open' });
         this.shadowRoot.addEventListener('pointerdown', () => this._pressed());
+        this.shadowRoot.addEventListener('focusout', () => setTimeout(() => { if (this._pending) this._renderSoon(); }));
       }
       if (this._hass) this._render();
     }
@@ -1814,8 +1817,14 @@
       window.addEventListener('pointercancel', done, true);
     }
     _renderSoon() {
-      this._pending = !!this._press;
-      if (!this._press) this._render();
+      // do not rebuild while a date is being picked in the skip menu
+      const act = this._skipOpen && this.shadowRoot && this.shadowRoot.activeElement;
+      this._pending = !!this._press || !!(act && act.type === 'date');
+      if (!this._pending) this._render();
+    }
+    _alert(e) {
+      // 3 = connection lost
+      window.alert(e && (e === 3 || e.code === 3 || e.code === 'unknown_command') ? this.t('not_ready') : (e && (e.message || e.code)) || String(e));
     }
 
     _dark() { const h = this._hass; return !!(h && h.themes && h.themes.darkMode); }
@@ -1843,10 +1852,7 @@
       if (first) { this._load(); this._subscribe(); return; }
       // new day: skipped bars and plans may be active again
       if (this._day && this._day !== todayStr()) { this._day = todayStr(); this._load(); }
-      const sig = this._sig();
-      // do not rebuild while a date is being picked in the skip menu
-      const busy = this._skipOpen && this.shadowRoot && this.shadowRoot.activeElement && this.shadowRoot.activeElement.tagName === 'INPUT';
-      if (sig !== this._lastSig && !busy) this._renderSoon();
+      if (this._pending || this._sig() !== this._lastSig) this._renderSoon();
     }
 
     /** shown again (e.g. view changed): the plans may have changed in the meantime */
@@ -2024,22 +2030,24 @@
       const part = (k, b) => `${this.t(k)} ${this.t(b ? 'below' : 'above')} ${this._num(num(r[k]))} ${unit}`.trim();
       return [part('on', below), part('off', !below), ...(r.from != null ? [`${fmt(r.from)}–${fmt(r.to)}`] : [])].join(' · ');
     }
-    _enabled(p) {
-      return p.schedules.some((s) => {
-        const st = this._hass.states[s.entity_id];
-        return st ? st.state === 'on' : s.enabled;
-      });
+    /** 'triggered' = the first minute after an action; 'unknown', 'unavailable', 'completed' (e.g. after a restart) do not tell, then the stored value counts */
+    _isOn(s) {
+      const v = (this._hass.states[s.entity_id] || {}).state;
+      return v === 'on' || v === 'triggered' || (v !== 'off' && !!s.enabled);
     }
+    _enabled(p) { return p.schedules.some((s) => this._isOn(s)); }
 
     _next(p) {
       let best = null;
       for (const s of p.schedules) {
-        const st = this._hass.states[s.entity_id];
-        if (st && st.state !== 'on') continue;
+        if (!this._isOn(s)) continue;
         const it = s.item;
         if (it && it.start_date && it.start_date >= OFF_DATE) continue;
         if (!it || !it.next_entries || !it.next_entries.length || !it.timestamps) continue;
-        const idx = it.next_entries.find((i) => !isGuard((it.timeslots || [])[i] || {}));
+        // in the first minute after an action the list still starts with this action
+        const all = it.next_entries.filter((i) => !isGuard((it.timeslots || [])[i] || {}));
+        const later = all.find((i) => new Date(it.timestamps[i]) > new Date());
+        const idx = later != null ? later : all[0];
         if (idx == null) continue;
         const ts = new Date(it.timestamps[idx]);
         if (Number.isNaN(ts.getTime())) continue;
@@ -2182,7 +2190,7 @@
         this._render();
         if (p) this.openEditor(p);
       } catch (e) {
-        window.alert((e && (e.message || e.code)) || String(e));
+        this._alert(e);
       }
       this._opening = false;
     }
@@ -2211,7 +2219,7 @@
           await this.savePlan(plan);
         }
       } catch (e) {
-        window.alert((e && (e.message || e.code)) || String(e));
+        this._alert(e);
       }
       this._busyKey = null;
       this._render();
@@ -2224,7 +2232,7 @@
         if (p) await this._hass.callService('switch', on ? 'turn_on' : 'turn_off', { entity_id: p.schedules.map((s) => s.entity_id) });
         else this._render();
       } catch (e) {
-        window.alert((e && (e.message || e.code)) || String(e));
+        this._alert(e);
         this._render();
       }
     }
@@ -2239,7 +2247,7 @@
         if (now && !now.readonly) await this.savePlan(Object.assign({}, now, { pause: date }));
         else this._render();
       } catch (e) {
-        window.alert((e && (e.message || e.code)) || String(e));
+        this._alert(e);
         this._render();
       }
     }
