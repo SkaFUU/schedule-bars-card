@@ -80,6 +80,7 @@ const click = async (x, y) => { await mouse('mouseMoved', x, y); await mouse('mo
 const ED = `document.querySelector('[data-sbc-editor]')?.shadowRoot`;
 const CARD = `document.querySelector('schedule-bars-card').shadowRoot`;
 const rectOf = (root, sel) => evalJs(`(() => { const e = ${root}.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+const ONE = `document.querySelector('schedule-bars-plan-card').shadowRoot`;
 const colY = (r, min) => r.y + (min / 1440) * r.h;
 
 await send('Page.enable');
@@ -520,7 +521,7 @@ try {
   await open('lang=de&rule=1');
   const lastRow = () => evalJs(`(() => { const p = [...${CARD}.querySelectorAll('.plan')].at(-1); return [p.querySelector('.pn').textContent, p.querySelector('.ps').textContent, p.querySelector('.rl')?.textContent, p.querySelectorAll('.tk').length]; })()`);
   let rr = await lastRow();
-  check('rule: shown last with value and thresholds', JSON.stringify(rr) === '["Frost protection","Garden pump · Greenhouse temperature","4,2 °CEin unter 3 °C · Aus über 5 °C",0]', rr);
+  check('rule: shown last with value and thresholds', JSON.stringify(rr) === '["Frost protection","Greenhouse temperature","4,2 °CEin unter 3 °C · Aus über 5 °C",0]', rr);
   await evalJs(`window.__setState('sensor.greenhouse_temperature', '2.75')`);
   rr = await lastRow();
   check('rule: value follows the sensor', rr[2].startsWith('2,75 °C'), rr[2]);
@@ -603,8 +604,25 @@ try {
   rc = await evalJs('window.__calls');
   check('rule: skip today', rc.length === 2 && rc.every((c) => c.service === 'edit' && c.data.start_date === tmr), rc.map((c) => c.data.start_date));
 
+  // current state of the devices
+  await viewport(520, 900);
+  await open('lang=de&rule=1&one=sbc-demo4');
+  const pd = (root) => evalJs(`Object.fromEntries([...${root}.querySelectorAll('.plan')].map((p) => [p.querySelector('.pn').textContent, p.querySelector('.pd')?.textContent]))`);
+  const st1 = await pd(CARD);
+  check('states: switch, light with brightness, cover with position, rule', JSON.stringify(st1) === JSON.stringify({ Coffee: 'Coffee machine: Aus', 'Evening light': 'Living room light: Ein, 70 % · Kitchen blind: Offen, 60 %', Garden: 'Garden pump: Aus', 'Kitchen blind': 'Jetzt: Offen, 60 %', 'Frost protection': 'Garden pump: Aus' }), st1);
+  await shot('20-states');
+  await evalJs(`window.__setState('cover.kitchen_blind', 'closed', { current_position: 0 }); window.__setState('switch.garden_pump', 'on'); window.__setState('light.living_room', 'unavailable')`);
+  const st2 = await pd(CARD);
+  check('states: follow the devices', st2.Garden === 'Garden pump: Ein' && st2['Evening light'] === 'Living room light: Nicht verfügbar · Kitchen blind: Geschlossen, 0 %', st2);
+  check('states: also in the plan card', (await pd(ONE))['Kitchen blind'] === 'Jetzt: Geschlossen, 0 %', await pd(ONE));
+  await evalJs(`window.__setState('cover.kitchen_blind', 'closed', { current_position: 5 })`);
+  check('states: follow a position change alone', (await pd(ONE))['Kitchen blind'] === 'Jetzt: Geschlossen, 5 %');
+  const dt = await evalJs(`['climate.bathroom', 'script.watering', 'input_select.house_mode', 'switch.gone'].map((e) => window.__card._devText(e))`);
+  check('states: heating with target, none for scripts and missing devices', JSON.stringify(dt) === '["Heizen, Soll 21,5 °C","","Away",""]', dt);
+  await open('lang=en&one=sbc-demo4');
+  check('states: English', (await pd(ONE))['Kitchen blind'] === 'Now: Open, 60 %', await pd(ONE));
+
   // second card: one plan, switch and skip only
-  const ONE = `document.querySelector('schedule-bars-plan-card').shadowRoot`;
   const tapOne = async (sel) => { const q = await rectOf(ONE, sel); await click(q.x + q.w / 2, q.y + q.h / 2); };
   await viewport(520, 900);
   await open('lang=de&view=compact&plan=sbc-demo2&skip=1&one=sbc-demo2');
@@ -637,6 +655,35 @@ try {
   await evalJs(`${ONE}.querySelector('.skm button[data-sa="today"]').click()`);
   await sleep(900);
   check('plan card: skip today', (await evalJs(`${ONE}.querySelector('.ps').textContent`)).includes('ausgesetzt'), await evalJs(`${ONE}.querySelector('.ps').textContent`));
+  // hidden or offline while the plan is changed elsewhere: no old plan may be shown or saved
+  const edit = (start, stop) => evalJs(`(async () => {
+    const it = (await window.__hass.callWS({ type: 'scheduler' })).find((x) => x.schedule_id === 'bb22');
+    const slots = it.timeslots.map((s, i) => (i === 0 ? { ...s, start: '${start}', stop: '${stop}' } : i === 1 ? { ...s, start: '${stop}' } : s));
+    await window.__hass.callService('scheduler', 'edit', { entity_id: it.entity_id, timeslots: slots });
+  })()`);
+  const left = () => evalJs(`Math.round(parseFloat(${ONE}.querySelector('.tk .b').style.left) * 14.4)`);
+  await open('lang=de&plan=sbc-demo1&one=sbc-demo2&oneskip=1');
+  await evalJs(`window.__one = document.querySelector('schedule-bars-plan-card'); window.__n = window.__subs.length; window.__one.remove()`);
+  await sleep(100);
+  check('hidden card: unsubscribed', (await evalJs('window.__n - window.__subs.length')) === 1);
+  await edit('10:00:00', '11:00:00');
+  await sleep(600);
+  await evalJs(`document.getElementById('wrap').appendChild(window.__one)`);
+  await sleep(300);
+  check('shown again: new plan', (await left()) === 600, await left());
+  await evalJs(`[...${ONE}.querySelectorAll('.tk .b')][1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+  await sleep(900);
+  const kept = await evalJs(`(async () => JSON.stringify((await window.__hass.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo2')).flatMap((x) => x.timeslots.map((s) => s.start))))()`);
+  check('shown again: skipping keeps the change made elsewhere', kept.includes('10:00:00') && !kept.includes('05:30:00'), kept);
+  await open('lang=de&plan=sbc-demo1&one=sbc-demo2');
+  await evalJs('window.__subs.length = 0');
+  await edit('12:00:00', '13:00:00');
+  await sleep(600);
+  const before = await left();
+  await evalJs(`window.__hass.connection.dispatchEvent(new Event('ready'))`);
+  await sleep(300);
+  check('reconnected: new plan', before === 330 && (await left()) === 720, [before, await left()]);
+
   await open('lang=de&one=sbc-demo1&oneview=week&onetitle=Kaffee');
   const o2 = await evalJs(`[${ONE}.querySelector('h1').textContent, [...${ONE}.querySelectorAll('.tl')].map((x) => x.textContent).join('/')]`);
   check('plan card: week view and title', JSON.stringify(o2) === '["Kaffee","Mo–Fr/Sa–So"]', o2);

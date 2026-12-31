@@ -22,6 +22,7 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
 - Enable / pause a plan with one toggle, shows the next change
 - **Skip** (optional): skip a plan today or until a date, or **tap a bar** to skip only this bar once (it turns grey), tap again to undo
 - **Compact view**: only today's row, for one plan or a few devices – small cards next to other cards
+- Shows the **current state** of the devices of each plan: on / off, blinds and valves with position, lights with brightness, heating with target temperature
 - **Plan card**: a second card for a single plan, to see, switch and skip it anywhere on your dashboards
 - **Catches up on missed end actions**: if a device was offline at the end time, it is switched as soon as it is back (can be turned off per plan)
 - Manual switching keeps working – the schedule only acts at the times you set

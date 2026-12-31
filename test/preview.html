@@ -47,14 +47,14 @@ customElements.define('ha-icon', class extends HTMLElement {
 const DEMO_STATES = {
   'switch.coffee_machine': { state: 'off', attributes: { friendly_name: 'Coffee machine', icon: 'mdi:coffee-maker' } },
   'switch.garden_pump': { state: 'off', attributes: { friendly_name: 'Garden pump', icon: 'mdi:water-pump' } },
-  'light.living_room': { state: 'on', attributes: { friendly_name: 'Living room light' } },
-  'cover.kitchen_blind': { state: 'open', attributes: { friendly_name: 'Kitchen blind', icon: 'mdi:roller-shade' } },
+  'light.living_room': { state: 'on', attributes: { friendly_name: 'Living room light', brightness: 179 } },
+  'cover.kitchen_blind': { state: 'open', attributes: { friendly_name: 'Kitchen blind', icon: 'mdi:roller-shade', current_position: 60 } },
   'sensor.greenhouse_temperature': { state: '4.2', attributes: { friendly_name: 'Greenhouse temperature', icon: 'mdi:thermometer', unit_of_measurement: '°C' } },
   'sensor.weather_text': { state: 'sunny', attributes: { friendly_name: 'Weather' } },
   'script.watering': { state: 'off', attributes: { friendly_name: 'Watering' } },
   'input_select.house_mode': { state: 'Away', attributes: { friendly_name: 'House mode', options: ['Home', 'Away', 'Holiday'] } },
   'person.alex': { state: 'home', attributes: { friendly_name: 'Alex' } },
-  'climate.bathroom': { state: 'heat', attributes: { friendly_name: 'Bathroom heating' } },
+  'climate.bathroom': { state: 'heat', attributes: { friendly_name: 'Bathroom heating', temperature: 21.5 } },
 };
 const on = (e) => ({ service: e.split('.')[0] + '.turn_on', entity_id: e, service_data: {} });
 const off = (e) => ({ service: e.split('.')[0] + '.turn_off', entity_id: e, service_data: {} });
@@ -130,8 +130,10 @@ async function main() {
   const hass = {
     language: q.get('lang') || 'de', locale: { language: q.get('lang') || 'de' },
     get states() { return states; },
-    connection: { subscribeMessage: async (cb) => { subs.push(cb); return () => {}; } },
+    connection: Object.assign(new EventTarget(), { subscribeMessage: async (cb) => { subs.push(cb); return () => { subs.splice(subs.indexOf(cb), 1); }; } }),
     themes: { darkMode: !!q.get('dark') },
+    config: { unit_system: { temperature: '°C' } },
+    formatEntityState: (st, v = st.state) => ((q.get('lang') || 'de') === 'de' ? { on: 'Ein', off: 'Aus', open: 'Offen', closed: 'Geschlossen', heat: 'Heizen', unavailable: 'Nicht verfügbar' } : { on: 'On', off: 'Off', open: 'Open', closed: 'Closed', heat: 'Heat', unavailable: 'Unavailable' })[v] || v,
     callWS: async (msg) => { if (msg.type === 'scheduler') return JSON.parse(JSON.stringify(q.get('data') ? items : items.map(withNext))); throw { code: 'unknown_command' }; },
     callService: async (domain, service, data) => {
       window.__calls.push({ domain, service, data: JSON.parse(JSON.stringify(data)) });
@@ -163,7 +165,9 @@ async function main() {
   document.getElementById('wrap').appendChild(card);
   card.hass = hass;
   window.__card = card;
-  window.__setState = (e, state) => { states = { ...states, [e]: { ...states[e], state } }; setHass(); };
+  window.__hass = hass;
+  window.__subs = subs;
+  window.__setState = (e, state, attr) => { states = { ...states, [e]: { ...states[e], state, attributes: { ...states[e].attributes, ...attr } } }; setHass(); };
   // second card: one plan (one=tag, empty = no plan chosen)
   if (q.has('one')) {
     one = document.createElement('schedule-bars-plan-card');

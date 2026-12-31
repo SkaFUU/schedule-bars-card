@@ -7,7 +7,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.10.0';
+  const VERSION = '0.11.0';
   const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
   const TAG_PREFIX = 'sbc-';
   // schedules holding single bars with an own start date (skipped once / switched off)
@@ -56,6 +56,7 @@
       brightness: 'Helligkeit', temperature: 'Temperatur', value: 'Wert', option: 'Option',
       activate: 'Aktivieren', run: 'Ausführen', lock: 'Sperren', unlock: 'Entsperren', press: 'Drücken',
       start: 'Start', end: 'Ende', no_plans: 'Noch keine Pläne. Lege mit „Neuer Plan“ den ersten an.',
+      state_now: 'Jetzt', state_target: 'Soll',
       pick_plan: 'Wähle in den Einstellungen der Karte einen Plan aus.', plan_gone: 'Diesen Plan gibt es nicht mehr.',
       err_no_devices: 'Bitte mindestens ein Gerät mit einer Aktion „Beim Start“ wählen.',
       err_no_bars: 'Bitte mindestens einen Balken anlegen.',
@@ -118,6 +119,7 @@
       brightness: 'Brightness', temperature: 'Temperature', value: 'Value', option: 'Option',
       activate: 'Activate', run: 'Run', lock: 'Lock', unlock: 'Unlock', press: 'Press',
       start: 'start', end: 'end', no_plans: 'No plans yet. Create the first one with “New plan”.',
+      state_now: 'Now', state_target: 'target',
       pick_plan: 'Choose a plan in the settings of this card.', plan_gone: 'This plan no longer exists.',
       err_no_devices: 'Please choose at least one device with an action “At start”.',
       err_no_bars: 'Please create at least one bar.',
@@ -830,6 +832,8 @@
       color: var(--pc); background: color-mix(in srgb, var(--pc) 20%, transparent); }
     .plan.off .av { color: var(--secondary-text-color); background: color-mix(in srgb, var(--secondary-text-color) 18%, transparent); }
     .pt { flex:1; min-width:0; }
+    .pd { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); overflow-wrap: anywhere; }
+    .pd b { font-weight: 500; color: var(--primary-text-color); }
     .pn { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--primary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .ps { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .tr { display:grid; grid-template-columns: var(--lw) 1fr; align-items:center; margin: 4px 0; }
@@ -1825,8 +1829,10 @@
       if (sig !== this._lastSig && !busy) this._render();
     }
 
-    connectedCallback() { if (this._hass && !this._unsub) this._subscribe(); }
+    /** shown again (e.g. view changed): the plans may have changed in the meantime */
+    connectedCallback() { if (this._hass && !this._unsub) { this._subscribe(); this._load(); } }
     disconnectedCallback() {
+      if (this._conn) { this._conn.removeEventListener('ready', this._onReady); this._conn = null; }
       if (this._unsub) { this._unsub.then((u) => u && u()).catch(() => {}); this._unsub = null; }
     }
 
@@ -1834,7 +1840,7 @@
 
     _sig() {
       if (!this._plans || !this._hass) return '';
-      return this._plans.map((p) => p.schedules.map((s) => (this._hass.states[s.entity_id] || {}).state).join(',') + (p.rule || p.dep ? `;${(this._hass.states[p.rule ? p.rule.sensor : p.dep.entity] || {}).state}` : '')).join('|') + '#' + Math.floor(Date.now() / 60000);
+      return this._plans.map((p) => p.schedules.map((s) => (this._hass.states[s.entity_id] || {}).state).join(',') + (p.rule || p.dep ? `;${(this._hass.states[p.rule ? p.rule.sensor : p.dep.entity] || {}).state}` : '') + ';' + this._devStates(p).map((d) => `${d.name}:${d.state}`).join()).join('|') + '#' + Math.floor(Date.now() / 60000);
     }
 
     _subscribe() {
@@ -1843,6 +1849,12 @@
         clearTimeout(this._reloadT);
         this._reloadT = setTimeout(() => this._load(), 400);
       }, { type: 'scheduler_updated' }).catch(() => null);
+      // connection was lost (e.g. phone in standby): changes in this time were missed
+      if (!this._conn && this._hass.connection.addEventListener) {
+        this._conn = this._hass.connection;
+        this._onReady = () => this._load();
+        this._conn.addEventListener('ready', this._onReady);
+      }
     }
 
     async _load() {
@@ -1897,6 +1909,32 @@
       const st = this._hass.states[eid];
       if (st && this._hass.formatEntityState) { try { return this._hass.formatEntityState(st, v) || v; } catch (e) { /* show raw state */ } }
       return ['on', 'off'].includes(v) ? this.t(v) : v;
+    }
+    /** current state of a device: 'Ein', 'Offen, 60 %', 'Heizen, Soll 21 °C'; '' if it has none (scene, script, button) */
+    _devText(eid) {
+      const st = this._hass.states[eid];
+      if (!st || ['scene', 'script', 'button', 'input_button', 'notify'].includes(eid.split('.')[0])) return '';
+      const a = st.attributes || {};
+      if (['unavailable', 'unknown'].includes(st.state)) return this._hass.formatEntityState ? this._stateText(eid, st.state) : this.t('no_value');
+      const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+      let extra = null;
+      switch (eid.split('.')[0]) {
+        case 'cover': case 'valve': if (isNum(a.current_position)) extra = `${this._num(a.current_position)} %`; break;
+        case 'light': if (st.state === 'on' && isNum(a.brightness)) extra = `${Math.max(1, Math.round((a.brightness / 255) * 100))} %`; break;
+        case 'fan': if (st.state === 'on' && isNum(a.percentage)) extra = `${this._num(a.percentage)} %`; break;
+        case 'climate': case 'water_heater': if (st.state !== 'off' && isNum(a.temperature)) extra = `${this.t('state_target')} ${this._num(a.temperature)} ${((this._hass.config || {}).unit_system || {}).temperature || '°C'}`; break;
+        default:
+      }
+      return this._stateText(eid, st.state) + (extra ? `, ${extra}` : '');
+    }
+    /** devices of a plan (also those of bars with own actions) with their current state */
+    _devStates(p) {
+      const own = p.days.flat().flatMap((b) => (b.custom ? [...(b.custom.start || []), ...(b.custom.end || [])] : [])).map((x) => x.entity_id);
+      const ids = [...new Set([...p.devices.map((d) => d.entity), ...own].filter((x) => x && typeof x === 'string'))];
+      const list = ids.map((eid) => ({ name: this._ename(eid), state: this._devText(eid) }));
+      // the only device is already the title
+      if (list.length === 1 && this._planName(p) === list[0].name) return list[0].state ? [{ name: this.t('state_now'), state: list[0].state }] : [];
+      return list;
     }
     /** 'Füllstand: Voll → Position 65 %', with an end action that depends on the state 'Füllstand: Voll → Start: Position 65 % · Ende: Schließen' */
     _depText(p) {
@@ -1990,7 +2028,7 @@
             : compact
             ? track(this.t('today_l'), p.days[today], true, today)
             : GROUPS[mode].map((g) => track(g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]], p.days[g[0]], g.includes(today), g[0])).join('');
-          const devs = p.devices.filter((d) => d.entity).length;
+          const devs = this._devStates(p).map((d) => (d.name && d.state ? `${esc(d.name)}: <b>${esc(d.state)}</b>` : esc(d.name))).join(' · ');
           const status = p.readonly
             ? `<span class="ro">${svg('alert')} ${esc(this.t(p.readonly))}</span>`
             : p.incomplete ? `<span class="ro">${svg('alert')} ${t('rule_incomplete')}</span>`
@@ -2003,7 +2041,7 @@
           return `<div class="plan${this._canEdit ? '' : ' one'}${en && !paused ? '' : ' off'}${compact ? ' cp' : ''}${tap ? ' sk' : ''}${this._busyKey === p.key ? ' busy' : ''}" data-k="${esc(p.key)}">
               <div class="ph">
                 <div class="av">${iconHtml(this._hass, this._iconEntity(p))}</div>
-                <div class="pt"><div class="pn">${esc(this._planName(p))}</div><div class="ps">${p.name && devs ? esc(p.devices.filter((d) => d.entity).map((d) => this._ename(d.entity)).join(', ')) + ' · ' : ''}${status}</div></div>
+                <div class="pt"><div class="pn">${esc(this._planName(p))}</div><div class="ps">${status}</div>${devs ? `<div class="pd">${devs}</div>` : ''}</div>
                 ${canSkip ? `<button class="ic${paused ? ' on' : ''}" data-sk="${esc(p.key)}" title="${t('skip')}" aria-label="${t('skip')}">${svg('pause')}</button>` : ''}
                 ${c.show_toggle !== false ? `<label class="tg sw" title="${t(en ? 'on' : 'off')}"><input type="checkbox" data-tg="${esc(p.key)}" aria-label="${esc(this._planName(p))}" ${en ? 'checked' : ''}><i></i></label>` : ''}
               </div>
