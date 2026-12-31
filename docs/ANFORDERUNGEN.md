@@ -52,4 +52,4 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **O3** Bekannte Grenze: Kommt ein Gerät nach bereits ausgeführter Aktion im falschen Zustand zurück, wird das nicht korrigiert.
 - **O4** Bricht die Verbindung genau während des Speicherns ab, kann ein erneutes Speichern Zeitpläne doppelt anlegen. Der Plan kann danach nur noch lesbar sein. Richtig: vor dem neuen Versuch den gespeicherten Stand laden und dieselbe Kennung weiterverwenden.
 - **O5** Bricht die Verbindung mitten im Löschen ab, scheitert das erneute Löschen im selben Editor am schon gelöschten Teil, der Rest des Plans bleibt aktiv.
-- **O6** Mit v0.11.0 noch nicht im echten Home Assistant geprüft: Plan-Karte, Gerätestatus, Neustart, Benutzer ohne Admin-Rechte, echte Handys.
+- **O6** Mit v0.11.0 am 31.12.2026 live geprüft: Plan-Karte, Gerätestatus, Schaltzeiten, Verbindungsabbruch im Browser und Karteneditor. Noch nicht geprüft: Neustart von Home Assistant, Benutzer ohne Admin-Rechte, echte Handys.
