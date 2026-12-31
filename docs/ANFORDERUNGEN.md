@@ -50,3 +50,6 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **O1** Aufnahme in das Standardverzeichnis von HACS: [hacs/default#17005](https://github.com/hacs/default/pull/17005) ist offen. Bis dahin geht die Installation nur als benutzerdefiniertes Repository.
 - **O2** Erledigt am 30.12.2026 mit v0.10.0: Balken über Mitternacht, Neustart von Home Assistant während eines Balkens und Bedienung ohne Admin-Rechte live geprüft. Dabei gefunden: Endet ein Balken um 24:00 und ist der Plan nur bis zum nächsten Tag ausgesetzt, läuft seine Aktion am Ende trotzdem um 00:00 (steht in der README).
 - **O3** Bekannte Grenze: Kommt ein Gerät nach bereits ausgeführter Aktion im falschen Zustand zurück, wird das nicht korrigiert.
+- **O4** Bricht die Verbindung genau während des Speicherns ab, kann ein erneutes Speichern Zeitpläne doppelt anlegen. Der Plan kann danach nur noch lesbar sein. Richtig: vor dem neuen Versuch den gespeicherten Stand laden und dieselbe Kennung weiterverwenden.
+- **O5** Bricht die Verbindung mitten im Löschen ab, scheitert das erneute Löschen im selben Editor am schon gelöschten Teil, der Rest des Plans bleibt aktiv.
+- **O6** Mit v0.11.0 noch nicht im echten Home Assistant geprüft: Plan-Karte, Gerätestatus, Neustart, Benutzer ohne Admin-Rechte, echte Handys.
