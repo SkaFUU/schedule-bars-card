@@ -939,7 +939,7 @@ try {
   })()`);
   check('running bar skipped, connection lost: end action is sent by the second try', endAct[0] === 3 && endAct[1] === 0 && endAct[2] === 'turn_offswitch.garden_pump', endAct);
   // the same with a moved clock: bar 11:50-12:10, tries at the given times. lost: which calls are lost in each try; next: another bar of the plan
-  const late = (times, lost, next) => open('lang=de&skip=1').then(() => evalJs(`(async () => {
+  const late = (times, lost, next, once) => open('lang=de&skip=1').then(() => evalJs(`(async () => {
     const c = window.__card, h = window.__hass, Real = Date; let off = 0;
     window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + off); } static now() { return Real.now() + off; } };
     const clock = (m) => { const d = new Real(); d.setHours(0, m, 20, 0); off = d - Real.now(); };
@@ -948,7 +948,9 @@ try {
     const p = c._plans.find((x) => x.tag === 'sbc-demo2'), next = ${JSON.stringify(next || [])};
     await c.savePlan({ ...p, days: days([{ s: 710, e: 730 }, ...next]) });
     const x = JSON.parse(JSON.stringify(c._plans.find((y) => y.tag === 'sbc-demo2')));
-    x.days.forEach((b) => { b[0].from = '2099-12-31'; });
+    const t = new Date(); t.setDate(t.getDate() + 1);
+    const from = ${!!once} ? [t.getFullYear(), t.getMonth() + 1, t.getDate()].map((n) => String(n).padStart(2, '0')).join('-') : '2099-12-31';
+    x.days.forEach((b) => { b[0].from = from; });
     const out = [], times = ${JSON.stringify(times)};
     for (let i = 0; i < times.length; i++) {
       clock(times[i]); window.__calls.length = 0;
@@ -959,22 +961,26 @@ try {
     window.Date = Real;
     return out.join(' ');
   })()`));
-  const lateGot = [await late([720, 750], ['switch']), await late([720, 1500], ['switch']), await late([720, 750], ['scheduler']), await late([700, 720, 750], ['scheduler', 'switch']), await late([720, 750], ['switch'], [{ s: 740, e: 800 }])];
-  const lateWant = ['lost  ok turn_off', 'lost  ok turn_off', 'lost  ok ', 'lost  lost  ok turn_off', 'lost  ok '];
+  const lateGot = [await late([720, 750], ['switch']), await late([720, 1500], ['switch']), await late([720, 750], ['scheduler']), await late([700, 720, 750], ['scheduler', 'switch']), await late([720, 750], ['switch'], [{ s: 740, e: 800 }]),
+    // skipped once, second try after midnight
+    await late([720, 1500], ['switch'], null, true), await late([720, 1500, 1510], ['switch', 'switch'], null, true), await late([720, 1500], ['scheduler'], null, true), await late([720, 1500, 1510], ['scheduler', 'switch'], null, true)];
+  const lateWant = ['lost  ok turn_off', 'lost  ok turn_off', 'lost  ok ', 'lost  lost  ok turn_off', 'lost  ok ', 'lost  ok turn_off', 'lost  lost  ok turn_off', 'lost  ok ', 'lost  ok  ok '];
   check('running bar skipped, second try after its end: end action still sent, not if the scheduler ended it or another bar runs', lateGot.join('|') === lateWant.join('|'), lateGot);
   // switched off plan: deleted, answer lost, then saved again in the same editor
   await open('lang=de');
   const delSave = await evalJs(`(async () => {
     const c = window.__card, h = window.__hass;
+    for (const s of c._plans.find((p) => p.tag === 'sbc-demo3').schedules) await h.callService('scheduler', 'edit', { entity_id: s.entity_id, tags: [...s.tags, 'mine'] });
+    await c._load();
     c.openEditor(c._plans.find((p) => p.tag === 'sbc-demo3'));
     c.hass = { ...h, get states() { return h.states; }, callService: async (...a) => { await h.callService(...a); throw 3; } };
     const click = (id) => { ${ED}.getElementById(id).click(); return new Promise((r) => setTimeout(r, 40)); };
     for (let i = 0; i < 5 && (await h.callWS({ type: 'scheduler' })).some((x) => x.tags.includes('sbc-demo3')); i++) await click('del');
     const open = !!c._editor, left = (await h.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo3')).length;
     c.hass = h; await click('save');
-    return [open, left, (await h.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo3')).map((x) => h.states[x.entity_id].state)];
+    return [open, left, (await h.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo3')).map((x) => h.states[x.entity_id].state + x.tags.includes('mine'))];
   })()`);
-  check('switched off plan deleted, answer lost, then saved: stays switched off', delSave[0] && delSave[1] === 0 && delSave[2].length > 0 && delSave[2].every((s) => s === 'off'), delSave);
+  check('switched off plan deleted, answer lost, then saved: stays switched off, keeps own tags', delSave[0] && delSave[1] === 0 && delSave[2].length > 0 && delSave[2].every((s) => s === 'offtrue'), delSave);
 
   await open('lang=de&plan=sbc-demo2&skip=1');
   // plans are loaded again while a date is being picked

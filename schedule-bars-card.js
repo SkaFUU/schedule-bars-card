@@ -753,9 +753,10 @@
   /**
    * end actions that are due when a plan is saved. tries = [{ old, at }]: stored plan and time of every attempt, the last one is
    * the current one. If an attempt was interrupted after the skipped bar was stored, nobody has ended this bar yet.
+   * storedOn(day) = plan as it is stored now, read as on this day (a bar that was skipped once looks normal again the day after)
    */
-  function dueEnds(tries, plan, state) {
-    const { old: stored, at: now } = tries[tries.length - 1];
+  function dueEnds(tries, plan, state, storedOn) {
+    const { at: now } = tries[tries.length - 1];
     const today = ymd(now);
     const m = now.getHours() * 60 + now.getMinutes();
     const later = (x) => !!x && x > today;
@@ -763,9 +764,9 @@
     const busy = plan.rule || later(plan.pause) ? [] : plan.days[(now.getDay() + 6) % 7].filter((b) => !b.pt && !later(b.from) && b.s <= m && m < b.e)
       .flatMap((b) => (b.custom && b.custom.start ? b.custom.start.map((a) => a.entity_id || (a.service_data || {}).entity_id) : [...plan.devices, ...((plan.dep && plan.dep.cases) || []).flatMap((k) => k.devices)].map((d) => d.entity)));
     const all = tries.flatMap((t, i) => {
-      // the bar is still stored as it was: the scheduler ends it itself
-      if (i < tries.length - 1 && stoppedActions(stored, plan, t.at, state).length) return [];
-      return stoppedActions(t.old, plan, t.at, state);
+      // the bar was still stored as before at the next attempt: the scheduler ends it itself
+      if (i < tries.length - 1 && t.due == null) t.due = !stoppedActions(storedOn(ymd(t.at)), plan, t.at, state).length;
+      return t.due === false ? [] : stoppedActions(t.old, plan, t.at, state);
     });
     return [...new Map(all.map((a) => [JSON.stringify(a), a])).values()].filter((a) => !a.entity_id || !busy.includes(a.entity_id));
   }
@@ -2295,8 +2296,8 @@
     async _stored(plan) {
       const tag = plan.tag || (plan.before && plan.before.tag);
       const ids = plan.schedules.map((s) => s.id);
-      const plans = buildPlans(await this._hass.callWS({ type: 'scheduler' }));
-      const schedules = plans.flatMap((p) => p.schedules).filter((s) => ids.includes(s.id) || (tag && s.tags.includes(tag)));
+      const items = await this._hass.callWS({ type: 'scheduler' });
+      const schedules = buildPlans(items).flatMap((p) => p.schedules).filter((s) => ids.includes(s.id) || (tag && s.tags.includes(tag)));
       // state before the first attempt, a second attempt would only see the half saved or deleted plan
       if (!plan.before) {
         plan.before = {
@@ -2305,15 +2306,20 @@
           tries: [],
         };
       }
-      return { schedules, stored: plans.find((p) => p.key === plan.before.tag) || plans.find((p) => p.key === plan.key) || null };
+      const storedOn = (day) => {
+        const plans = buildPlans(items, day);
+        return plans.find((p) => p.key === plan.before.tag) || plans.find((p) => p.key === plan.key) || null;
+      };
+      return { schedules, storedOn };
     }
 
     /** can be called again with the same plan if it was interrupted (e.g. connection lost) */
     async savePlan(plan) {
-      const { schedules: existing, stored } = await this._stored(plan);
+      const { schedules: existing, storedOn } = await this._stored(plan);
       const { tag, off: wasOff, tries } = plan.before;
-      tries.push({ old: stored, at: new Date() });
-      const stop = wasOff ? [] : dueEnds(tries, plan, plan.dep && (this._hass.states[plan.dep.entity] || {}).state);
+      const at = new Date();
+      tries.push({ old: storedOn(ymd(at)), at });
+      const stop = wasOff ? [] : dueEnds(tries, plan, plan.dep && (this._hass.states[plan.dep.entity] || {}).state, storedOn);
       const groups = planToSchedules(plan);
       const name = (plan.name || '').trim() || null;
       const used = new Set();
@@ -2321,7 +2327,8 @@
         const g = groups[i];
         const old = plan.rule ? existing.find((s) => (s.tags || []).includes(g.role)) : existing[i];
         if (old) used.add(old);
-        const tags = [...new Set([...((old && old.tags) || []).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG && x !== NOHOLD_TAG && x !== DEP_TAG && !RULE_TAGS.includes(x)), ...asList(this._config.tags), tag, ...(g.role ? [g.role] : []), ...(g.bar ? [BAR_TAG] : []), ...(g.dep ? [DEP_TAG] : []), ...(plan.hold === false ? [NOHOLD_TAG] : [])])];
+        // a new schedule gets the user's own tags of the plan, otherwise a card with a tag filter would miss it
+        const tags = [...new Set([...(old ? old.tags || [] : plan.schedules.flatMap((s) => s.tags || [])).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG && x !== NOHOLD_TAG && x !== DEP_TAG && !RULE_TAGS.includes(x)), ...asList(this._config.tags), tag, ...(g.role ? [g.role] : []), ...(g.bar ? [BAR_TAG] : []), ...(g.dep ? [DEP_TAG] : []), ...(plan.hold === false ? [NOHOLD_TAG] : [])])];
         const data = { name, tags, repeat_type: 'repeat', weekdays: g.weekdays, timeslots: g.timeslots, start_date: g.start_date || null };
         if (old) await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: old.entity_id }, data));
         else await this._hass.callService('scheduler', 'add', data);
