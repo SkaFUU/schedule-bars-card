@@ -53,10 +53,10 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **O1** Aufnahme in das Standardverzeichnis von HACS: [hacs/default#17005](https://github.com/hacs/default/pull/17005) ist offen. Bis dahin geht die Installation nur als benutzerdefiniertes Repository.
 - **O2** Erledigt am 30.12.2026 mit v0.10.0: Balken über Mitternacht, Neustart von Home Assistant während eines Balkens und Bedienung ohne Admin-Rechte live geprüft. Dabei gefunden: Endet ein Balken um 24:00 und ist der Plan nur bis zum nächsten Tag ausgesetzt, läuft seine Aktion am Ende trotzdem um 00:00 (steht in der README).
 - **O3** Bekannte Grenze: Kommt ein Gerät nach bereits ausgeführter Aktion im falschen Zustand zurück, wird das nicht korrigiert.
-- **O4** Doppelte Zeitpläne nach einem Abbruch beim Speichern: behoben am 01.01.2027, noch nicht veröffentlicht.
-- **O5** Erneutes Löschen nach einem Abbruch: behoben am 01.01.2027, noch nicht veröffentlicht.
+- **O4** Doppelte Zeitpläne nach einem Abbruch beim Speichern: behoben am 01.01.2027, veröffentlicht mit v0.12.0.
+- **O5** Erneutes Löschen nach einem Abbruch: behoben am 01.01.2027, veröffentlicht mit v0.12.0.
 - **O6** Mit v0.11.0 am 31.12.2026 live geprüft: Plan-Karte, Gerätestatus, Schaltzeiten, Verbindungsabbruch im Browser und Karteneditor. Noch nicht geprüft: Neustart von Home Assistant, Benutzer ohne Admin-Rechte, echte Handys.
 - **O7** Bricht die Verbindung genau beim Aussetzen eines einzelnen Balkens per Antippen in der Übersicht ab, kann der Balken im Plan fehlen, weil dort kein Editor für einen zweiten Versuch offen ist. Betroffen ist nur der Moment zwischen zwei Aufrufen.
-- **O8** Fehlende Ende-Aktion bei Plänen mit „Abhängig von“, wenn nach einem Abbruch erst nach dem Balkenende erneut gespeichert wird: behoben am 01.01.2027, noch nicht veröffentlicht. Beim zweiten Versuch läuft die Ende-Aktion jetzt immer, außer es läuft gerade ein anderer Balken des Plans.
-- **O9** Balken über Mitternacht (A1.8) und abschaltbarer Status (A4.11): am 01.01.2027 gebaut, Abnahme bestanden, noch nicht veröffentlicht und nicht live geprüft.
+- **O8** Fehlende Ende-Aktion bei Plänen mit „Abhängig von“, wenn nach einem Abbruch erst nach dem Balkenende erneut gespeichert wird: behoben am 01.01.2027, veröffentlicht mit v0.12.0. Beim zweiten Versuch läuft die Ende-Aktion jetzt immer, außer es läuft gerade ein anderer Balken des Plans.
+- **O9** Balken über Mitternacht (A1.8) und abschaltbarer Status (A4.11): am 01.01.2027 gebaut, Abnahme bestanden, veröffentlicht mit v0.12.0, noch nicht live geprüft.
 - **O10** A1.7 wird über die Tagesgrenze nicht geprüft (Abnahme 01.01.2027, gering, schon in v0.11.0): Endet ein Balken um 24:00 und beginnt der nächste um 00:01, oder Ende 23:59 und Beginn 00:00, speichert der Editor ohne Meldung und der zweite Start fällt aus. Stelle: `tooClose`.
