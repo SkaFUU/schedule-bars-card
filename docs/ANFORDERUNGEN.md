@@ -51,7 +51,8 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **O1** Aufnahme in das Standardverzeichnis von HACS: [hacs/default#17005](https://github.com/hacs/default/pull/17005) ist offen. Bis dahin geht die Installation nur als benutzerdefiniertes Repository.
 - **O2** Erledigt am 30.12.2026 mit v0.10.0: Balken über Mitternacht, Neustart von Home Assistant während eines Balkens und Bedienung ohne Admin-Rechte live geprüft. Dabei gefunden: Endet ein Balken um 24:00 und ist der Plan nur bis zum nächsten Tag ausgesetzt, läuft seine Aktion am Ende trotzdem um 00:00 (steht in der README).
 - **O3** Bekannte Grenze: Kommt ein Gerät nach bereits ausgeführter Aktion im falschen Zustand zurück, wird das nicht korrigiert.
-- **O4** Erledigt am 01.01.2027, siehe A4.10.
-- **O5** Erledigt am 01.01.2027, siehe A4.10.
+- **O4** Doppelte Zeitpläne nach einem Abbruch beim Speichern: behoben am 01.01.2027, noch nicht veröffentlicht. A4.10 ist insgesamt noch nicht abgenommen, siehe O8.
+- **O5** Erneutes Löschen nach einem Abbruch: behoben am 01.01.2027, noch nicht veröffentlicht.
 - **O6** Mit v0.11.0 am 31.12.2026 live geprüft: Plan-Karte, Gerätestatus, Schaltzeiten, Verbindungsabbruch im Browser und Karteneditor. Noch nicht geprüft: Neustart von Home Assistant, Benutzer ohne Admin-Rechte, echte Handys.
 - **O7** Bricht die Verbindung genau beim Aussetzen eines einzelnen Balkens per Antippen in der Übersicht ab, kann der Balken im Plan fehlen, weil dort kein Editor für einen zweiten Versuch offen ist. Betroffen ist nur der Moment zwischen zwei Aufrufen.
+- **O8** A4.10 nicht erfüllt bei Plänen mit „Abhängig von“ (Abnahme 01.01.2027, dritte Runde): Wird ein laufender Balken im Editor ausgesetzt, bricht die Verbindung ab, nachdem nur ein Teil der Zeitpläne geändert ist, und wird erst nach dem Balkenende erneut gespeichert, fehlt die Ende-Aktion und das Gerät bleibt an. Stelle: `dueEnds`. Die Tests mit verstellter Uhr brauchen dazu auch einen Plan mit „Abhängig von“.
