@@ -750,6 +750,26 @@
       .flatMap((n) => clone(n.custom && n.custom.end ? n.custom.end : endA));
   }
 
+  /**
+   * end actions that are due when a plan is saved. tries = [{ old, at }]: stored plan and time of every attempt, the last one is
+   * the current one. If an attempt was interrupted after the skipped bar was stored, nobody has ended this bar yet.
+   */
+  function dueEnds(tries, plan, state) {
+    const { old: stored, at: now } = tries[tries.length - 1];
+    const today = ymd(now);
+    const m = now.getHours() * 60 + now.getMinutes();
+    const later = (x) => !!x && x > today;
+    // devices of a bar that is running now are not switched off
+    const busy = plan.rule || later(plan.pause) ? [] : plan.days[(now.getDay() + 6) % 7].filter((b) => !b.pt && !later(b.from) && b.s <= m && m < b.e)
+      .flatMap((b) => (b.custom && b.custom.start ? b.custom.start.map((a) => a.entity_id || (a.service_data || {}).entity_id) : [...plan.devices, ...((plan.dep && plan.dep.cases) || []).flatMap((k) => k.devices)].map((d) => d.entity)));
+    const all = tries.flatMap((t, i) => {
+      // the bar is still stored as it was: the scheduler ends it itself
+      if (i < tries.length - 1 && stoppedActions(stored, plan, t.at, state).length) return [];
+      return stoppedActions(t.old, plan, t.at, state);
+    });
+    return [...new Map(all.map((a) => [JSON.stringify(a), a])).values()].filter((a) => !a.entity_id || !busy.includes(a.entity_id));
+  }
+
   function validatePlan(plan) {
     if (plan.rule) return validateRule(plan);
     if (!plan.days.some((b) => b.length)) return 'err_no_bars';
@@ -2276,22 +2296,24 @@
       const tag = plan.tag || (plan.before && plan.before.tag);
       const ids = plan.schedules.map((s) => s.id);
       const plans = buildPlans(await this._hass.callWS({ type: 'scheduler' }));
-      return { plans, schedules: plans.flatMap((p) => p.schedules).filter((s) => ids.includes(s.id) || (tag && s.tags.includes(tag))) };
+      const schedules = plans.flatMap((p) => p.schedules).filter((s) => ids.includes(s.id) || (tag && s.tags.includes(tag)));
+      // state before the first attempt, a second attempt would only see the half saved or deleted plan
+      if (!plan.before) {
+        plan.before = {
+          tag: plan.tag || `${TAG_PREFIX}${Math.random().toString(36).slice(2, 8)}`,
+          off: schedules.length > 0 && !schedules.some((s) => this._isOn(s)),
+          tries: [],
+        };
+      }
+      return { schedules, stored: plans.find((p) => p.key === plan.before.tag) || plans.find((p) => p.key === plan.key) || null };
     }
 
     /** can be called again with the same plan if it was interrupted (e.g. connection lost) */
     async savePlan(plan) {
-      const { plans, schedules: existing } = await this._stored(plan);
-      // state before the first attempt, a second attempt would only see the half saved plan
-      if (!plan.before) {
-        plan.before = {
-          tag: plan.tag || `${TAG_PREFIX}${Math.random().toString(36).slice(2, 8)}`,
-          plan: (plan.key && plans.find((p) => p.key === plan.key)) || null,
-          off: existing.length > 0 && !existing.some((s) => this._isOn(s)),
-        };
-      }
-      const { tag, plan: before, off: wasOff } = plan.before;
-      const stop = before && !wasOff ? stoppedActions(before, plan, null, plan.dep && (this._hass.states[plan.dep.entity] || {}).state) : [];
+      const { schedules: existing, stored } = await this._stored(plan);
+      const { tag, off: wasOff, tries } = plan.before;
+      tries.push({ old: stored, at: new Date() });
+      const stop = wasOff ? [] : dueEnds(tries, plan, plan.dep && (this._hass.states[plan.dep.entity] || {}).state);
       const groups = planToSchedules(plan);
       const name = (plan.name || '').trim() || null;
       const used = new Set();
