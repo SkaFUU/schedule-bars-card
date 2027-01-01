@@ -2271,13 +2271,29 @@
       this._editor = new SbcEditor(this, p, isNew);
     }
 
+    /** schedules of a plan as they are stored now: an earlier attempt may have been interrupted halfway */
+    async _stored(plan) {
+      const tag = plan.tag || (plan.before && plan.before.tag);
+      const ids = plan.schedules.map((s) => s.id);
+      const plans = buildPlans(await this._hass.callWS({ type: 'scheduler' }));
+      return { plans, schedules: plans.flatMap((p) => p.schedules).filter((s) => ids.includes(s.id) || (tag && s.tags.includes(tag))) };
+    }
+
+    /** can be called again with the same plan if it was interrupted (e.g. connection lost) */
     async savePlan(plan) {
-      const stop = plan.key && this._enabled(plan) ? stoppedActions((this._plans || []).find((p) => p.key === plan.key), plan, null, plan.dep && (this._hass.states[plan.dep.entity] || {}).state) : [];
+      const { plans, schedules: existing } = await this._stored(plan);
+      // state before the first attempt, a second attempt would only see the half saved plan
+      if (!plan.before) {
+        plan.before = {
+          tag: plan.tag || `${TAG_PREFIX}${Math.random().toString(36).slice(2, 8)}`,
+          plan: (plan.key && plans.find((p) => p.key === plan.key)) || null,
+          off: existing.length > 0 && !existing.some((s) => this._isOn(s)),
+        };
+      }
+      const { tag, plan: before, off: wasOff } = plan.before;
+      const stop = before && !wasOff ? stoppedActions(before, plan, null, plan.dep && (this._hass.states[plan.dep.entity] || {}).state) : [];
       const groups = planToSchedules(plan);
-      const tag = plan.tag || `${TAG_PREFIX}${Math.random().toString(36).slice(2, 8)}`;
       const name = (plan.name || '').trim() || null;
-      const existing = plan.schedules;
-      const wasOff = existing.length > 0 && !this._enabled(plan);
       const used = new Set();
       for (let i = 0; i < groups.length; i++) {
         const g = groups[i];
@@ -2296,17 +2312,18 @@
         const [dom, srv] = a.service.split('.');
         await this._hass.callService(dom, srv, Object.assign({}, a.service_data, a.entity_id ? { entity_id: a.entity_id } : {}));
       }
-      await this._load();
       // schedules added to a switched off plan start switched on
       if (wasOff) {
-        const now = (this._plans || []).find((p) => p.tag === tag);
-        const added = (now ? now.schedules : []).map((s) => s.entity_id).filter((e) => e && !existing.some((s) => s.entity_id === e));
+        const now = await this._fresh(tag);
+        const added = (now ? now.schedules : []).filter((s) => s.entity_id && this._isOn(s)).map((s) => s.entity_id);
         if (added.length) await this._hass.callService('switch', 'turn_off', { entity_id: added });
       }
+      await this._load();
     }
 
     async deletePlan(plan) {
-      for (const s of plan.schedules) await this._hass.callService('scheduler', 'remove', { entity_id: s.entity_id });
+      const { schedules } = await this._stored(plan);
+      for (const s of schedules) await this._hass.callService('scheduler', 'remove', { entity_id: s.entity_id });
       await this._load();
     }
   }

@@ -874,6 +874,71 @@ try {
     }
     check('errors are readable everywhere, ' + lang, !bad.length, bad);
   }
+  // connection lost during save or delete: the call never arrives, or only its answer is lost. A second try must end like one without a break
+  const items = (tag) => evalJs(`(async () => JSON.stringify((await window.__hass.callWS({ type: 'scheduler' })).filter((x) => (x.name || '') === '${tag}').map((x) => [x.weekdays.join(), x.start_date || '', x.timeslots.map((s) => s.start + '-' + (s.stop || '') + s.actions.map((a) => a.service)).join(), x.tags.length, x.tags.filter((t) => t.startsWith('sbc-')).length, window.__hass.states[x.entity_id].state]).sort()))()`);
+  const mk = (f) => `window.__card.openEditor(window.__card._plans.find((p) => p.tag === '${f}'))`;
+  const E = 'window.__card._editor';
+  const jobs = {
+    'new plan': ['Neu', `window.__card.openEditor(null); Object.assign(${E}.plan, { name: 'Neu', devices: [{ entity: 'switch.garden_pump', start: { type: 'on' }, end: { type: 'off' } }], days: Array.from({ length: 7 }, (_, d) => [{ s: 600 + (d > 4 ? 60 : 0), e: 720 }]) })`, 'save'],
+    'new rule': ['Neu', `window.__card.openEditor(null); Object.assign(${E}.plan, { name: 'Neu', devices: [{ entity: 'switch.garden_pump', start: { type: 'on' }, end: { type: 'off' } }], rule: { sensor: 'sensor.greenhouse_temperature', on: '3', off: '5', from: null, to: null } })`, 'save'],
+    'more schedules': ['Garden', `${mk('sbc-demo2')}; ${E}.plan.days[6] = [{ s: 600, e: 660 }]; ${E}.plan.days[5] = [{ s: 700, e: 760 }]`, 'save'],
+    'fewer schedules': ['Coffee', `${mk('sbc-demo1')}; ${E}.plan.days = ${E}.plan.days.map(() => [{ s: 600, e: 660 }])`, 'save'],
+    'switched off plan': ['Evening light', `${mk('sbc-demo3')}; ${E}.plan.days[6] = [{ s: 600, e: 660 }]; ${E}.plan.days[5] = [{ s: 700, e: 760 }]`, 'save'],
+    delete: ['Coffee', mk('sbc-demo1'), 'del'],
+  };
+  const broken = [];
+  let tries = 0;
+  for (const [jn, [name, prep, btn]] of Object.entries(jobs)) {
+    const run = async (at, late) => {
+      await open('lang=de');
+      return evalJs(`(async () => {
+        const c = window.__card, h = window.__hass; let n = 0, lost = false;
+        const call = (f) => async (...a) => {
+          if (lost) throw 3;
+          if (++n === ${at}) { if (${late}) await f(...a); lost = true; throw 3; }
+          return f(...a);
+        };
+        c.hass = { ...h, get states() { return h.states; }, callWS: call(h.callWS), callService: call(h.callService) };
+        ${prep};
+        const click = () => { ${ED}.getElementById('${btn}').click(); return new Promise((r) => setTimeout(r, 40)); };
+        await click();
+        const msg = ${ED} ? ${ED}.getElementById('err').textContent : '';
+        lost = false; n = 1000;
+        if (c._editor) await click();
+        return [msg, !!c._editor, n];
+      })()`).then(async (r) => [...r, await items(name)]);
+    };
+    const want = (await run(0, false))[3];
+    for (const late of [false, true]) {
+      for (let at = 1; at < 12; at++) {
+        const r = await run(at, late);
+        tries++;
+        if (r[1] || r[3] !== want) broken.push([jn, at, late, r, want]);
+        if (!r[0] && at > 1) break; // all calls of this job were interrupted once
+      }
+    }
+    if (btn === 'del' ? want !== '[]' : JSON.parse(want).length < 1) broken.push([jn, 'no interruption', want]);
+    if (jn === 'switched off plan' && JSON.parse(want).some((x) => x[5] !== 'off')) broken.push([jn, want]);
+  }
+  check('connection lost during save or delete: second try completes it', !broken.length && tries > 40, [tries, broken.slice(0, 4)]);
+  // a running bar is skipped, connection lost before its end action: the second try still sends it
+  await open('lang=de&skip=1');
+  const endAct = await evalJs(`(async () => {
+    const c = window.__card, h = window.__hass, d = new Date(), m = d.getHours() * 60 + d.getMinutes();
+    const s = Math.max(0, Math.min(m - 5, 1420)), e = Math.min(1440, s + 20);
+    const p = c._plans.find((x) => x.tag === 'sbc-demo2');
+    await c.savePlan({ ...p, days: p.days.map(() => [{ s, e }]) });
+    const x = JSON.parse(JSON.stringify(c._plans.find((y) => y.tag === 'sbc-demo2')));
+    x.days.forEach((b) => { b[0].from = '2099-12-31'; });
+    window.__calls.length = 0;
+    c.hass = { ...h, callService: async (dom, ...a) => { if (dom !== 'scheduler') throw 3; return h.callService(dom, ...a); } };
+    let err = null; try { await c.savePlan(x); } catch (z) { err = z; }
+    c.hass = h; const before = window.__calls.filter((z) => z.domain === 'switch').length;
+    await c.savePlan(x);
+    return [err, before, window.__calls.filter((z) => z.domain === 'switch').map((z) => z.service + z.data.entity_id).join()];
+  })()`);
+  check('running bar skipped, connection lost: end action is sent by the second try', endAct[0] === 3 && endAct[1] === 0 && endAct[2] === 'turn_offswitch.garden_pump', endAct);
+
   await open('lang=de&plan=sbc-demo2&skip=1');
   // plans are loaded again while a date is being picked
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });

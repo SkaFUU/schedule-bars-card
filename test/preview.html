@@ -142,6 +142,7 @@ async function main() {
       if (domain === 'scheduler') {
         if (service === 'add') items.push(Object.assign({ schedule_id: 'n' + (nextId++), enabled: true, entity_id: null }, data));
         if (service === 'edit') { const it = items.find((i) => i.entity_id === data.entity_id); const { entity_id, ...rest } = data; Object.assign(it, rest); }
+        if (service === 'remove' && !items.some((i) => i.entity_id === data.entity_id)) throw { code: 'not_found', message: 'entity not found' };
         if (service === 'remove') items = items.filter((i) => i.entity_id !== data.entity_id);
         syncStates(); fire();
       }
