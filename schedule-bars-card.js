@@ -24,6 +24,9 @@
   const RULE_TAGS = [RULE_OFF, RULE_END, RULE_ON];
   // start / end actions that depend on the state of an entity: one schedule per state, with conditions
   const DEP_TAG = 'sbc_dep';
+  // A bar may end on the next day (e > 1440). If all days are the same, its slot runs over midnight. Otherwise the scheduler cannot
+  // do that: the slot ends at midnight and this tag + HHMM tells when the bar really ends (the end action is stored on the next day).
+  const NIGHT_TAG = 'sbc_to_';
   // After the end of a schedule with a single time slot the scheduler waits 9 more minutes for unavailable devices,
   // so a start action could run after the end action. A second slot that never does anything prevents this.
   const guardSlot = (start, stop, actions, entity_id, value) => ({
@@ -52,6 +55,9 @@
       delete_bar: 'Balken löschen', copy_day: 'Diesen Tag auf alle Tage kopieren', from: 'Von', to: 'Bis',
       hint: 'Ziehen zum Anlegen · Balken ziehen zum Verschieben · Rand ziehen zum Ändern · Antippen für Details',
       hint_touch: 'Wischen zum Scrollen · kurz halten und ziehen zum Anlegen, Verschieben oder Ändern · Antippen für Details',
+      hint_night: 'Über Mitternacht: Balken antippen und bei „Bis“ die Uhrzeit am nächsten Tag eintragen, z. B. 21:00 bis 06:00.',
+      to_next: 'Bis (Folgetag)', join: 'Über Mitternacht verbinden',
+      err_night: 'Ein Balken über Mitternacht überschneidet sich mit einem Balken am nächsten Tag.',
       none: '—', on: 'Ein', off: 'Aus', open: 'Öffnen', close: 'Schließen', position: 'Position',
       brightness: 'Helligkeit', temperature: 'Temperatur', value: 'Wert', option: 'Option',
       activate: 'Aktivieren', run: 'Ausführen', lock: 'Sperren', unlock: 'Entsperren', press: 'Drücken',
@@ -77,7 +83,7 @@
       cfg_title: 'Titel', cfg_entities: 'Nur diese Entitäten (leer = alle)', cfg_domains: 'Nur diese Bereiche, z. B. alle Rollläden',
       cfg_tags: 'Tags: nur Pläne mit diesem Tag zeigen, neue Pläne bekommen ihn', cfg_snap: 'Raster beim Ziehen (Minuten)', cfg_show_add: 'Knopf „Neuer Plan“ anzeigen',
       cfg_view: 'Ansicht', view_week: 'Woche', view_compact: 'Kompakt (nur heute)', cfg_plan: 'Nur diesen Plan zeigen',
-      cfg_allow_skip: 'Aussetzen erlauben', cfg_show_toggle: 'Ein/Aus-Schalter anzeigen', all_plans: 'Alle Pläne',
+      cfg_allow_skip: 'Aussetzen erlauben', cfg_show_toggle: 'Ein/Aus-Schalter anzeigen', cfg_show_state: 'Aktuellen Status der Geräte anzeigen', all_plans: 'Alle Pläne',
       skip: 'Aussetzen', skip_today: 'Heute aussetzen', back_on: 'Wieder ab', resume: 'Fortsetzen',
       paused_until: 'ausgesetzt · wieder ab {d}', today_l: 'Heute',
       bar_active: 'Aktiv', bar_once: 'Einmal aussetzen', bar_off: 'Aus', bar_back: 'Ausgesetzt, wieder ab {d}', bar_is_off: 'aus', bar_tap_on: 'wieder aktivieren',
@@ -116,6 +122,9 @@
       delete_bar: 'Delete bar', copy_day: 'Copy this day to all days', from: 'From', to: 'To',
       hint: 'Drag to create · drag a bar to move · drag an edge to resize · tap for details',
       hint_touch: 'Swipe to scroll · hold and drag to create, move or resize · tap for details',
+      hint_night: 'Over midnight: tap a bar and enter the time on the next day at “To”, e.g. 21:00 to 06:00.',
+      to_next: 'To (next day)', join: 'Join over midnight',
+      err_night: 'A bar over midnight overlaps with a bar on the next day.',
       none: '—', on: 'On', off: 'Off', open: 'Open', close: 'Close', position: 'Position',
       brightness: 'Brightness', temperature: 'Temperature', value: 'Value', option: 'Option',
       activate: 'Activate', run: 'Run', lock: 'Lock', unlock: 'Unlock', press: 'Press',
@@ -141,7 +150,7 @@
       cfg_title: 'Title', cfg_entities: 'Only these entities (empty = all)', cfg_domains: 'Only these domains, e.g. all covers',
       cfg_tags: 'Tags: only show plans with this tag, new plans get it', cfg_snap: 'Snap when dragging (minutes)', cfg_show_add: 'Show “New plan” button',
       cfg_view: 'View', view_week: 'Week', view_compact: 'Compact (today only)', cfg_plan: 'Only show this plan',
-      cfg_allow_skip: 'Allow skipping', cfg_show_toggle: 'Show on/off switch', all_plans: 'All plans',
+      cfg_allow_skip: 'Allow skipping', cfg_show_toggle: 'Show on/off switch', cfg_show_state: 'Show current state of the devices', all_plans: 'All plans',
       skip: 'Skip', skip_today: 'Skip today', back_on: 'Back on', resume: 'Resume',
       paused_until: 'skipped · back on {d}', today_l: 'Today',
       bar_active: 'Active', bar_once: 'Skip once', bar_off: 'Off', bar_back: 'Skipped, back on {d}', bar_is_off: 'off', bar_tap_on: 'activate again',
@@ -186,8 +195,11 @@
     const v = ((m % 1440) + 1440) % 1440;
     return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}:00`;
   };
-  const fmt = (m) => (m >= 1440 ? '24:00' : m2t(m).slice(0, 5));
+  const fmt = (m) => (m === 1440 ? '24:00' : m2t(m).slice(0, 5));
   const clone = (o) => JSON.parse(JSON.stringify(o));
+  const minuteOf = (d) => d.getHours() * 60 + d.getMinutes();
+  /** the run of a bar that starts on day X is skipped if X < from. from = today: only the run since yesterday evening is skipped */
+  const isSkipped = (b, now = new Date()) => !!b.from && (b.from > ymd(now) || (b.from === ymd(now) && minuteOf(now) < b.e - 1440));
   /** entity filter: exact ids or patterns like 'cover.*', 'light.kitchen_*' */
   const matchEnt = (patterns, eid) => patterns.some((p) => (String(p).includes('*')
     ? new RegExp('^' + String(p).split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(eid)
@@ -319,8 +331,9 @@
     return rows;
   };
 
-  function planFromItems(group, today) {
+  function planFromItems(group, today, nowM) {
     today = today || todayStr();
+    if (nowM == null) nowM = minuteOf(new Date());
     const plan = {
       key: group.key, tag: group.tag,
       name: (group.items.find((i) => i.name) || {}).name || '',
@@ -369,6 +382,7 @@
         const legacy = !group.tag && slots.length > 0 && slots.every((s) => s.stop);
         const bars = [];
         const ends = [];
+        const night = t2m(((it.tags || []).find((x) => x.startsWith(NIGHT_TAG)) || '').slice(NIGHT_TAG.length).replace(/^(\d\d)(\d\d)$/, '$1:$2'));
         for (const s of slots) {
           if (group.tag && isGuard(s)) continue;
           const range = s.stop && !(group.tag && isHold(s)) && !(legacy && isOffLike(s.actions || []));
@@ -381,8 +395,12 @@
           if (range) {
             let e = b;
             if (e === 0) e = 1440;
-            if (e <= a) { plan.readonly = 'ro_time'; continue; }
-            bars.push(Object.assign({ s: a, e, start: isDep(it) ? null : acts }, e - a === 1 ? { pt: true } : {}, isDep(it) ? { dep: true } : {}));
+            if (e === a) { plan.readonly = 'ro_time'; continue; }
+            if (e < a) e += 1440;
+            else if (e === 1440 && night && night < a) e += night;
+            // skipped since yesterday evening and not over yet
+            const since = e > 1440 && it.start_date === today && nowM < e - 1440;
+            bars.push(Object.assign({ s: a, e, start: isDep(it) ? null : acts }, e - a === 1 ? { pt: true } : {}, isDep(it) ? { dep: true } : {}, since ? { from: today } : {}));
           } else {
             ends.push({ m: a, acts: isDep(it) ? DEP_END : acts });
           }
@@ -407,8 +425,8 @@
           if (bars[i - 1] && bars[i - 1].e > bar.s) plan.readonly = 'ro_overlap';
           if (bar.pt) { bar.end = null; return; }
           const nd = (d + 1) % 7;
-          const found = bar.e < 1440 ? dayEnds[d].get(bar.e) : dayEnds[nd].get(0);
-          const adjacent = bar.e < 1440 ? !!(bars[i + 1] && bars[i + 1].s === bar.e) : !!(days[nd][0] && days[nd].some((x) => x.s === 0));
+          const found = bar.e < 1440 ? dayEnds[d].get(bar.e) : dayEnds[nd].get(bar.e - 1440);
+          const adjacent = bar.e < 1440 ? !!(bars[i + 1] && bars[i + 1].s === bar.e) : days[nd].some((x) => x.s === bar.e - 1440);
           bar.end = found || (adjacent ? null : []);
         });
       }
@@ -418,6 +436,10 @@
       const bars = plan.days[d].sort((x, y) => x.s - y.s);
       bars.forEach((bar, i) => { if (bars[i - 1] && bars[i - 1].e > bar.s) plan.readonly = 'ro_overlap'; });
     }
+    if (nightOverlap(plan.days)) plan.readonly = 'ro_overlap';
+    // nothing was skipped if none of these bars starts on yesterday's weekday
+    const [y, mo, dd] = today.split('-').map(Number);
+    if (!plan.days[(new Date(y, mo - 1, dd).getDay() + 5) % 7].some((b) => b.from === today)) for (const b of plan.days.flat()) if (b.from === today) delete b.from;
 
     const all = plan.days.flat();
     if (plan.dep) {
@@ -471,6 +493,10 @@
     }
     return plan;
   }
+
+  /** minute until which a bar of the day before lasts, 0 = none */
+  const nightEnd = (days, d) => Math.max(0, ...days[(d + 6) % 7].map((b) => b.e - 1440));
+  const nightOverlap = (days) => days.some((bars, d) => bars.some((b) => b.s < nightEnd(days, d)));
 
   const num = (v) => (v == null || String(v).trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v));
   /** entities whose state is a number */
@@ -571,7 +597,7 @@
     return null;
   }
 
-  function buildPlans(items, today) {
+  function buildPlans(items, today, nowM) {
     const groups = new Map();
     for (const it of items || []) {
       const tag = (it.tags || []).find((t) => t.startsWith(TAG_PREFIX)) || null;
@@ -579,7 +605,7 @@
       if (!groups.has(key)) groups.set(key, { key, tag, items: [] });
       groups.get(key).items.push(it);
     }
-    return [...groups.values()].map((g) => (g.items.some((it) => (it.tags || []).some((x) => RULE_TAGS.includes(x))) ? ruleFromItems : planFromItems)(g, today));
+    return [...groups.values()].map((g) => (g.items.some((it) => (it.tags || []).some((x) => RULE_TAGS.includes(x))) ? ruleFromItems : planFromItems)(g, today, nowM));
   }
 
   const dayKey = (bars) => JSON.stringify(bars.map((b) => [b.s, b.e, b.pt ? 1 : 0, b.custom ? canonList(b.custom.start) + canonList(b.custom.end) : '', b.from || '']));
@@ -642,7 +668,8 @@
       const prev = days[(d + 6) % 7];
       const prevLast = prev.reduce((m, b) => (!m || b.e > m.e ? b : m), null);
       const slots = [];
-      if (prevLast && !prevLast.pt && prevLast.e === 1440 && !(bars[0] && bars[0].s === 0)) slots.push(slotOf(prevLast, 'end', { m: 0, d }));
+      // end of a bar of the day before: at midnight or later
+      if (prevLast && !prevLast.pt && prevLast.e >= 1440 && !bars.some((b) => b.s === prevLast.e - 1440)) slots.push(slotOf(prevLast, 'end', { m: prevLast.e - 1440, d }));
       bars.forEach((b, i) => {
         slots.push(slotOf(b, 'start', { m: b.s, e: b.e }));
         const next = bars[i + 1];
@@ -658,7 +685,7 @@
         if (!!x.dep !== !!pick) continue;
         const acts = pick ? pick[x.dep] : x.acts;
         if (x.e == null ? !acts.length : pick && !acts.length) continue;
-        const slot = x.e == null ? endSlot(x, acts) : { start: m2t(x.m), stop: m2t(x.e), actions: clone(acts) };
+        const slot = x.e == null ? endSlot(x, acts) : Object.assign({ start: m2t(x.m), stop: m2t(Math.min(x.e, 1440)), actions: clone(acts) }, x.e > 1440 ? { to: m2t(x.e) } : {});
         // one-shot actions, and end actions that are not held, only check the state once
         if (pick) Object.assign(slot, { conditions: pick.conditions, condition_type: 'and', track_conditions: !!slot.stop && !acts.some(isOneShot) });
         slots.push(slot);
@@ -706,22 +733,31 @@
         if (x.stop === '23:59:59' && x.start !== '00:00:00') x.stop = m2t(firstStart - 1).replace(/00$/, '59');
       }
     }
-    return [...groups.values()].map((g) => ({
-      weekdays: g.days.length === 7 ? ['daily'] : g.days.map((d) => DAYS[d]),
-      timeslots: g.timeslots,
-    }));
+    return [...groups.values()].map((g) => {
+      const out = { weekdays: g.days.length === 7 ? ['daily'] : g.days.map((d) => DAYS[d]), timeslots: g.timeslots };
+      for (const x of g.timeslots) {
+        if (!x.to) continue;
+        if (g.days.length === 7) x.stop = x.to;
+        else out.night = NIGHT_TAG + x.to.slice(0, 5).replace(':', '');
+        delete x.to;
+      }
+      return out;
+    });
   }
 
   /** the scheduler is busy for 1 minute after each start and would miss a switching time in this minute */
-  function tooClose(bars) {
-    const times = [...new Set(bars.flatMap((b) => (b.pt ? [b.s] : [b.s, b.e])))].sort((a, b) => a - b);
+  function tooClose(bars, d, days) {
+    const night = days ? nightEnd(days, d) : 0;
+    const times = [...new Set([...bars.flatMap((b) => (b.pt || b.e > 1440 ? [b.s] : [b.s, b.e])), ...(night ? [night] : [])])].sort((a, b) => a - b);
     return times.some((m, i) => i > 0 && m - times[i - 1] < 2);
   }
 
   /** start date that skips the current or next run of a bar on the given weekdays */
   function nextFrom(g, b, now) {
     now = now || new Date();
-    const nowM = now.getHours() * 60 + now.getMinutes();
+    const nowM = minuteOf(now);
+    // running since yesterday evening: only this run is skipped
+    if (g.includes((now.getDay() + 5) % 7) && nowM < b.e - 1440) return ymd(now);
     for (let k = 0; k <= 7; k++) {
       const dt = addDays(now, k);
       if (g.includes((dt.getDay() + 6) % 7) && (k > 0 || (b.pt ? b.s : b.e) > nowM)) return ymd(addDays(dt, 1));
@@ -729,14 +765,22 @@
     return ymd(addDays(now, 1));
   }
 
+  /** time ranges that are running now: [{ b, d = weekday, day = date on which they have started }] */
+  function runningBars(plan, now) {
+    const m = minuteOf(now);
+    return [0, 1].flatMap((ago) => {
+      const day = ymd(addDays(now, -ago));
+      const d = (now.getDay() + 6 - ago) % 7;
+      const at = m + ago * 1440;
+      if (plan.pause && plan.pause > day) return [];
+      return plan.days[d].filter((b) => !b.pt && !(b.from && b.from > day) && b.s <= at && at < b.e).map((b) => ({ b, d, day }));
+    });
+  }
+
   /** end actions of bars that are running now in the old plan and are skipped / off in the new one */
   function stoppedActions(old, plan, now, state) {
     now = now || new Date();
-    const today = ymd(now);
-    const later = (x) => !!x && x > today;
-    if (!old || old.rule || plan.rule || later(old.pause)) return [];
-    const d = (now.getDay() + 6) % 7;
-    const m = now.getHours() * 60 + now.getMinutes();
+    if (!old || old.rule || plan.rule) return [];
     let rows = plan.devices;
     if (depOn(plan, 'end')) {
       // without a known state nothing is switched, like in the scheduler
@@ -745,35 +789,29 @@
       rows = v == null ? [] : k ? k.devices : plan.devices;
     }
     const endA = rowActions(rows, 'end');
-    return old.days[d].filter((b) => !b.pt && !later(b.from) && b.s <= m && m < b.e)
-      .flatMap((b) => plan.days[d].filter((n) => n.s === b.s && n.e === b.e && later(n.from)))
+    return runningBars(old, now)
+      .flatMap(({ b, d, day }) => plan.days[d].filter((n) => n.s === b.s && n.e === b.e && n.from && n.from > day))
       .flatMap((n) => clone(n.custom && n.custom.end ? n.custom.end : endA));
   }
 
   /**
    * end actions that are due when a plan is saved. tries = [{ old, at }]: stored plan and time of every attempt, the last one is
-   * the current one. If an attempt was interrupted after the skipped bar was stored, nobody has ended this bar yet.
-   * storedOn(day) = plan as it is stored now, read as on this day (a bar that was skipped once looks normal again the day after)
+   * the current one. An interrupted attempt may have stored the skipped bar completely, partly or not at all. So the end action is
+   * always sent again, at worst it runs twice.
    */
-  function dueEnds(tries, plan, state, storedOn) {
+  function dueEnds(tries, plan, state) {
     const { at: now } = tries[tries.length - 1];
-    const today = ymd(now);
-    const m = now.getHours() * 60 + now.getMinutes();
-    const later = (x) => !!x && x > today;
     // devices of a bar that is running now are not switched off
-    const busy = plan.rule || later(plan.pause) ? [] : plan.days[(now.getDay() + 6) % 7].filter((b) => !b.pt && !later(b.from) && b.s <= m && m < b.e)
-      .flatMap((b) => (b.custom && b.custom.start ? b.custom.start.map((a) => a.entity_id || (a.service_data || {}).entity_id) : [...plan.devices, ...((plan.dep && plan.dep.cases) || []).flatMap((k) => k.devices)].map((d) => d.entity)));
-    const all = tries.flatMap((t, i) => {
-      // the bar was still stored as before at the next attempt: the scheduler ends it itself
-      if (i < tries.length - 1 && t.due == null) t.due = !stoppedActions(storedOn(ymd(t.at)), plan, t.at, state).length;
-      return t.due === false ? [] : stoppedActions(t.old, plan, t.at, state);
-    });
+    const busy = plan.rule ? [] : runningBars(plan, now)
+      .flatMap(({ b }) => (b.custom && b.custom.start ? b.custom.start.map((a) => a.entity_id || (a.service_data || {}).entity_id) : [...plan.devices, ...((plan.dep && plan.dep.cases) || []).flatMap((k) => k.devices)].map((d) => d.entity)));
+    const all = tries.flatMap((t) => stoppedActions(t.old, plan, t.at, state));
     return [...new Map(all.map((a) => [JSON.stringify(a), a])).values()].filter((a) => !a.entity_id || !busy.includes(a.entity_id));
   }
 
   function validatePlan(plan) {
     if (plan.rule) return validateRule(plan);
     if (!plan.days.some((b) => b.length)) return 'err_no_bars';
+    if (nightOverlap(plan.days)) return 'err_night';
     if (plan.days.some(tooClose)) return 'err_gap';
     const hasStart = plan.devices.some((d) => d.start);
     if (plan.dep && (!plan.dep.entity || ['start', 'end'].some((w) => depOn(plan, w) && !plan.dep.cases.some((k) => rowActions(k.devices, w).length)))) return 'err_dep';
@@ -867,11 +905,15 @@
     .tk .b { position:absolute; top:0; bottom:0; background: var(--pc); border-radius: 6px; }
     .tk .b.c { background: repeating-linear-gradient(45deg, var(--pc) 0 5px, color-mix(in srgb, var(--pc) 75%, white) 5px 10px); }
     .tk .b.p { width: 10px !important; margin-left: -5px; border-radius: 50%; top: 3px; bottom: 3px; }
+    .tk .b.n1 { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+    .tk .b.n2 { border-top-left-radius: 0; border-bottom-left-radius: 0; }
     .plan.cp .tk { height: 20px; }
     .plan.cp .tk .b.p { top: 5px; bottom: 5px; }
     .tk .b.skipd { opacity: .3; filter: grayscale(1); }
     .plan.sk .tk { height: 24px; border-radius: 8px; }
     .plan.sk .tk .b { border-radius: 8px; }
+    .plan.sk .tk .b.n1 { border-radius: 8px 0 0 8px; }
+    .plan.sk .tk .b.n2 { border-radius: 0 8px 8px 0; }
     .plan.sk .tk .b.p { width: 14px !important; margin-left: -7px; top: 5px; bottom: 5px; border-radius: 50%; }
     .tk .b:focus-visible { outline: 2px solid var(--primary-text-color); outline-offset: -2px; }
     .plan.busy { opacity: .6; pointer-events: none; }
@@ -962,7 +1004,9 @@
     .col .bar::before, .col .bar::after { content:''; position:absolute; left:50%; width: 20px; max-width: 40%; transform: translateX(-50%); height:3px; border-radius:2px; background: currentColor; opacity: .55; }
     .col .bar::before { top:2px; } .col .bar::after { bottom:2px; }
     .col .bar span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; white-space:nowrap; overflow:hidden; pointer-events:none; }
-    .col .bar.sm::before, .col .bar.sm::after { display:none; }
+    .col .bar.n1 { border-radius: 6px 6px 0 0; }
+    .col .bar.n2 { border-radius: 0 0 6px 6px; }
+    .col .bar.sm::before, .col .bar.sm::after, .col .bar.n1::after, .col .bar.n2::before { display:none; }
     .col .bar.pt { height: 18px; left: 3px; right: auto; border-radius: 9px; padding: 0 10px 0 18px; display:flex; align-items:center; }
     .col .bar.pt::before { left: 6px; top: 6px; width: 6px; height: 6px; max-width:none; transform:none; border-radius: 50%; opacity:1; }
     .col .bar.pt::after { display: none; }
@@ -1097,6 +1141,30 @@
     hourH() { return clamp(Math.round((window.innerHeight * 0.5) / 24), 14, 26); }
     groups() { return GROUPS[this.mode]; }
     colBars(ci) { return this.plan.days[this.groups()[ci][0]]; }
+    /** columns that contain the day after (1) or the day before (-1) a day of this column */
+    colsNext(ci, step) { return [...new Set(this.groups()[ci].map((d) => this.groups().findIndex((g) => g.includes((d + step + 7) % 7))))]; }
+    /** bars of the day before that last until this column: [{ c = column, b, i }], the shortest one on top */
+    nightBars(ci) {
+      return this.colsNext(ci, -1).flatMap((c) => this.colBars(c).map((b, i) => ({ c, b, i }))).filter((x) => x.b.e > 1440).sort((x, y) => y.b.e - x.b.e);
+    }
+    /** earliest start and latest end (> 1440 = next day) of a bar between the others */
+    limits(ci, b) {
+      const bars = this.colBars(ci);
+      const i = bars.indexOf(b);
+      const first = (c) => { const x = this.colBars(c).find((y) => y !== b); return x ? x.s : 1440; };
+      return {
+        lo: bars[i - 1] ? bars[i - 1].e : Math.max(0, ...this.nightBars(ci).filter((x) => x.b !== b).map((x) => x.b.e - 1440)),
+        hi: bars[i + 1] ? bars[i + 1].s : 1440 + Math.min(...this.colsNext(ci, 1).map(first)),
+      };
+    }
+    /** pairs of bars that end and start at midnight and could be one bar: [{ d, b, x = bar of the next day }] */
+    midnightPairs(bar) {
+      const own = (b) => (b.custom ? canonList(b.custom.start) + canonList(b.custom.end) : '') + (b.from || '');
+      const pairs = this.plan.days.flatMap((bars, d) => bars.filter((b) => !b.pt && b.e === 1440)
+        .flatMap((b) => this.plan.days[(d + 1) % 7].filter((x) => !x.pt && x.s === 0 && x.e <= b.s - 2 && own(x) === own(b)).map((x) => ({ d, b, x }))));
+      const hit = pairs.find((p) => p.b === bar || p.x === bar);
+      return hit ? pairs.filter((p) => p.b.s === hit.b.s && p.x.e === hit.x.e && own(p.b) === own(hit.b)) : [];
+    }
     commitCol(ci) {
       const g = this.groups()[ci];
       const bars = this.plan.days[g[0]].sort((a, b) => a.s - b.s);
@@ -1125,7 +1193,7 @@
               ${['daily', 'week', 'single'].map((m) => `<button data-m="${m}" class="${this.mode === m ? 'on' : ''}">${t('mode_' + m)}</button>`).join('')}
             </div>
             <div id="grid"></div>
-            <div class="hint">${t(window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 'hint_touch' : 'hint')}</div>
+            <div class="hint">${t(window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 'hint_touch' : 'hint')}<br>${t('hint_night')}</div>
             <div id="panel"></div>`}
             <h3>${t('devices')}</h3>
             <div id="devices"></div>
@@ -1245,19 +1313,28 @@
 
     colHtml(ci) {
       const H = this.hourH();
-      return this.colBars(ci).map((b, i) => {
+      const nights = this.nightBars(ci).map(({ c, b, i }) => {
+        const h = ((b.e - 1440) / 60) * H;
+        const cls = `${b.custom ? ' c' : ''}${b.from ? ' skipd' : ''}${this.sel && this.sel.bar === b ? ' sel' : ''}`;
+        return `<div class="bar n2${cls}${h < 30 ? ' sm' : ''}" data-i="${i}" data-c="${c}" style="top:0;height:${h}px">${h >= 16 ? `<span>–${fmt(b.e)}</span>` : ''}</div>`;
+      }).join('');
+      const today = todayStr();
+      return nights + this.colBars(ci).map((b, i) => {
         const sel = this.sel && this.sel.ci === ci && this.sel.bar === b;
-        const cls = `${b.custom ? ' c' : ''}${b.from ? ' skipd' : ''}${sel ? ' sel' : ''}`;
+        const cls = `${b.custom ? ' c' : ''}${b.from && b.from > today ? ' skipd' : ''}${sel ? ' sel' : ''}${b.e > 1440 ? ' n1' : ''}`;
         if (b.pt) return `<div class="bar pt${cls}" data-i="${i}" style="top:${(b.s / 60) * H - 9}px"><span>${fmt(b.s)}</span></div>`;
-        const h = ((b.e - b.s) / 60) * H;
+        const h = ((Math.min(b.e, 1440) - b.s) / 60) * H;
         return `<div class="bar${cls}${h < 30 ? ' sm' : ''}" data-i="${i}" style="top:${(b.s / 60) * H}px;height:${h}px">${h >= 16 ? `<span>${this.mode === 'single' && window.innerWidth < 600 ? fmt(b.s) : `${fmt(b.s)}–${fmt(b.e)}`}</span>` : ''}</div>`;
       }).join('');
     }
 
-    refreshCol(col, ci) {
-      const now = col.querySelector('.now');
-      col.innerHTML = this.colHtml(ci);
-      if (now) col.appendChild(now);
+    /** a bar over midnight is visible in several columns */
+    refreshCols() {
+      this.root.querySelectorAll('.col').forEach((col) => {
+        const now = col.querySelector('.now');
+        col.innerHTML = this.colHtml(Number(col.dataset.col));
+        if (now) col.appendChild(now);
+      });
     }
 
     // touch: a swipe scrolls; hold ~300 ms to drag (create/move/resize); a short tap selects or creates
@@ -1297,25 +1374,28 @@
 
     startOp(e, tgt) {
       const col = tgt.closest('.col');
-      const ci = Number(col.dataset.col);
+      const barEl = tgt.closest('.bar');
+      // the piece after midnight belongs to the column of the day before
+      const night = !!barEl && barEl.dataset.c != null;
+      const ci = Number(night ? barEl.dataset.c : col.dataset.col);
       const bars = this.colBars(ci);
       const H = this.hourH();
       const snap = this.snap;
       const rect = col.getBoundingClientRect();
       const rawMin = (y) => ((y - rect.top) / H) * 60;
       const snapMin = (y) => clamp(Math.round(rawMin(y) / snap) * snap, 0, 1440);
-      const barEl = tgt.closest('.bar');
       let op;
       if (barEl) {
         const b = bars[Number(barEl.dataset.i)];
         const br = barEl.getBoundingClientRect();
         const off = e.clientY - br.top;
         const edge = Math.min(10, br.height / 3);
-        op = { kind: b.pt ? 'mv' : off < edge ? 'rs' : off > br.height - edge ? 're' : 'mv', bar: b, orig: { s: b.s, e: b.e }, y0: e.clientY, moved: false };
+        op = { kind: b.pt ? 'mv' : off < edge && !night ? 'rs' : off > br.height - edge && (night || b.e <= 1440) ? 're' : 'mv', bar: b, orig: { s: b.s, e: b.e }, y0: e.clientY, moved: false };
       } else {
         const m0 = clamp(Math.floor(rawMin(e.clientY) / snap) * snap, 0, 1440 - snap);
-        let lo = 0;
+        let lo = Math.max(0, ...this.nightBars(ci).map((x) => x.b.e - 1440));
         let hi = 1440;
+        if (m0 < lo) return;
         for (const b of bars) {
           if (b.e <= m0) lo = Math.max(lo, b.e);
           else if (b.s > m0) hi = Math.min(hi, b.s);
@@ -1332,19 +1412,20 @@
         if (Math.abs(ev.clientY - op.y0) > 3) op.moved = true;
         if (!op.moved) return;
         const b = op.bar;
-        const i = bars.indexOf(b);
-        const lo = op.kind === 'new' ? op.lo : (bars[i - 1] ? bars[i - 1].e : 0);
-        const hi = op.kind === 'new' ? op.hi : (bars[i + 1] ? bars[i + 1].s : 1440);
+        // a bar only gets over midnight with the time fields, then it can be moved and resized there too
+        const lim = op.kind === 'new' ? op : this.limits(ci, b);
+        const lo = lim.lo;
+        const hi = op.orig && op.orig.e > 1440 ? lim.hi : Math.min(lim.hi, 1440);
         const m = snapMin(ev.clientY);
         if (op.kind === 'mv') {
           const dur = op.orig.e - op.orig.s;
           const d = Math.round((((ev.clientY - op.y0) / H) * 60) / snap) * snap;
-          b.s = clamp(op.orig.s + d, lo, hi - dur);
+          b.s = clamp(op.orig.s + d, lo, Math.min(hi - dur, b.pt ? 1439 : 1440 - Math.min(snap, dur)));
           b.e = b.s + dur;
         } else if (op.kind === 'rs') {
-          b.s = clamp(m, lo, b.e - snap);
+          b.s = clamp(m, Math.max(lo, b.e - 1440 + snap), Math.min(b.e, 1440) - snap);
         } else if (op.kind === 're') {
-          b.e = clamp(m, b.s + snap, hi);
+          b.e = night ? clamp(1440 + m, 1440, Math.min(hi, b.s + 1440 - snap)) : clamp(m, b.s + snap, hi);
         } else if (m > op.anchor) {
           b.s = op.anchor;
           b.e = clamp(m, op.anchor + snap, hi);
@@ -1352,7 +1433,7 @@
           b.s = clamp(m, lo, op.anchor);
           b.e = Math.min(op.anchor + snap, hi);
         }
-        this.refreshCol(col, ci);
+        this.refreshCols();
       };
       const up = () => {
         this._touchDrag = false;
@@ -1381,11 +1462,7 @@
       if (!s || !this.colBars(s.ci).includes(s.bar)) { this.sel = null; el.innerHTML = ''; return; }
       const b = s.bar;
       const t = (k) => esc(this.t(k));
-      const nbrs = () => {
-        const bars = this.colBars(s.ci);
-        const i = bars.indexOf(b);
-        return { lo: bars[i - 1] ? bars[i - 1].e : 0, hi: bars[i + 1] ? bars[i + 1].s : 1440 };
-      };
+      const pairs = this.midnightPairs(b);
       const rows = b.custom ? this.customRows(b) : [];
       const rowHtml = rows.map((d, i) => `
         ${this.devHtml(d.entity, this.rowName(d))}
@@ -1397,7 +1474,8 @@
           ${b.pt
             ? `<label class="f tf"><span>${t('at')}</span><input type="time" id="ps" step="300" value="${fmt(b.s)}"></label>`
             : `<label class="f tf"><span>${t('from')}</span><input type="time" id="ps" step="300" value="${fmt(b.s)}"></label>
-               <label class="f tf"><span>${t('to')}</span><input type="time" id="pe" step="300" value="${b.e >= 1440 ? '00:00' : fmt(b.e)}"></label>`}
+               <label class="f tf"><span>${t(b.e > 1440 ? 'to_next' : 'to')}</span><input type="time" id="pe" step="300" value="${m2t(b.e).slice(0, 5)}"></label>`}
+          ${pairs.length ? `<button class="b" id="pjoin">${t('join')}</button>` : ''}
           <div class="acts">${this.mode !== 'daily' ? `<button class="b" id="pcopy">${svg('copy')}${t('copy_day')}</button>` : ''}
           <button class="b d" id="pdel">${svg('del')}${t('delete_bar')}</button></div>
           ${this.card._config.allow_skip || b.from ? `<div class="seg sm" id="pskip">${[['on', 'bar_active'], ['once', 'bar_once'], ['off', 'bar_off']].map(([x, k]) => `<button data-x="${x}" class="${(!b.from ? 'on' : b.from >= OFF_DATE ? 'off' : 'once') === x ? 'on' : ''}">${t(k)}</button>`).join('')}</div>
@@ -1410,13 +1488,30 @@
       const onTime = () => {
         const ns = t2m($('ps').value);
         let ne = b.pt ? (ns == null ? null : ns + 1) : t2m($('pe').value);
-        if (ne === 0) ne = 1440;
-        const { lo, hi } = nbrs();
-        if (ns == null || ne == null || ns >= ne || ns < lo || ne > hi) { this.showErr('err_time'); this.renderPanel(); return; }
+        // an end before the start is on the next day
+        if (ns != null && ne != null && ne < ns) ne += 1440;
+        const { lo, hi } = this.limits(s.ci, b);
+        if (ns == null || ne == null || ns === ne || ns < lo || ne > hi) { this.showErr('err_time'); this.renderPanel(); return; }
         this.showErr(null);
+        const relabel = ne > 1440 !== b.e > 1440 || ne === 1440 || b.e === 1440;
         b.s = ns; b.e = ne;
         this.commitCol(s.ci);
         this.renderGrid();
+        if (relabel) this.renderPanel();
+      };
+      if ($('pjoin')) $('pjoin').onclick = () => {
+        for (const { d, b: x, x: y } of pairs) {
+          x.e = 1440 + y.e;
+          const next = this.plan.days[(d + 1) % 7];
+          next.splice(next.indexOf(y), 1);
+        }
+        // without the second part other days may be equal now
+        this.mode = detectMode(this.plan.days);
+        this.root.querySelectorAll('#mode button').forEach((x) => x.classList.toggle('on', x.dataset.m === this.mode));
+        const ci = this.groups().findIndex((g) => g.includes(pairs[0].d));
+        this.sel = { ci, bar: this.colBars(ci).find((x) => x.s === pairs[0].b.s) };
+        this.renderGrid();
+        this.renderPanel();
       };
       $('ps').onchange = onTime;
       if ($('pe')) $('pe').onchange = onTime;
@@ -1428,8 +1523,7 @@
           b.e = b.s + 1;
           if (b.custom) b.custom.end = [];
         } else {
-          const { hi } = nbrs();
-          const ne = Math.min(b.s + 60, hi);
+          const ne = Math.min(b.s + 60, this.limits(s.ci, b).hi, 1440);
           if (ne - b.s < 2) { this.showErr('err_time'); return; }
           delete b.pt;
           b.e = ne;
@@ -1860,6 +1954,7 @@
     fmtDate(s) {
       const [y, m, d] = String(s).split('-').map(Number);
       const dt = new Date(y, m - 1, d);
+      if (s === todayStr()) return this.t('today');
       if (ymd(dt) === ymd(addDays(new Date(), 1))) return this.t('tomorrow');
       try { return dt.toLocaleDateString(this.lang(), { weekday: 'short', day: 'numeric', month: 'numeric' }); } catch (e) { return s; }
     }
@@ -2028,7 +2123,7 @@
     _devStates(p) {
       const own = p.days.flat().flatMap((b) => (b.custom ? [...(b.custom.start || []), ...(b.custom.end || [])] : [])).map((x) => x.entity_id);
       const ids = [...new Set([...p.devices.map((d) => d.entity), ...own].filter((x) => x && typeof x === 'string'))];
-      const list = ids.map((eid) => ({ name: this._ename(eid), state: this._devText(eid) }));
+      const list = ids.map((eid) => ({ name: this._ename(eid), state: this._config.show_state === false ? '' : this._devText(eid) }));
       // the only device is already the title
       if (list.length === 1 && this._planName(p) === list[0].name) return list[0].state ? [{ name: this.t('state_now'), state: list[0].state }] : [];
       return list;
@@ -2119,14 +2214,20 @@
           const tap = canSkip && !paused && !p.rule;
           const time = (b) => (b.pt ? fmt(b.s) : `${fmt(b.s)}–${fmt(b.e)}`);
           const barNote = (b) => `${time(b)} ${b.from >= OFF_DATE ? this.t('bar_is_off') : this.t('paused_until', { d: this.fmtDate(b.from) })}`;
-          const barTip = (b) => (b.from ? `${barNote(b)} – ${this.t('bar_tap_on')}` : `${time(b)} – ${this.t('bar_once')}`);
-          const notes = p.rule ? [] : [...new Set((compact ? p.days[today] : p.days.flat()).filter((b) => b.from).map(barNote))];
-          const track = (label, bars, isToday, day) => `<div class="tr"><span class="tl">${esc(label)}</span><div class="tk" data-d="${day}">${bars.map((b, i) => `<div${tap ? ` role="button" tabindex="0" data-b="${i}" title="${esc(barTip(b))}" aria-label="${esc(barTip(b))}" aria-pressed="${!!b.from}"` : ''} class="b${b.custom ? ' c' : ''}${b.pt ? ' p' : ''}${b.from ? ' skipd' : ''}" style="left:${(b.s / 1440) * 100}%;width:${((b.e - b.s) / 1440) * 100}%"></div>`).join('')}${isToday ? `<div class="now" style="left:${nowPct}%"></div>` : ''}</div></div>`;
+          const barTip = (b) => (isSkipped(b, now) ? `${barNote(b)} – ${this.t('bar_tap_on')}` : `${time(b)} – ${this.t('bar_once')}`);
+          const notes = p.rule ? [] : [...new Set((compact ? [...p.days[(today + 6) % 7].filter((b) => b.e > 1440), ...p.days[today]] : p.days.flat()).filter((b) => isSkipped(b, now)).map(barNote))];
+          // night = piece after midnight of a bar that has started on the day before
+          const piece = (b, i, day, night) => `<div${tap ? ` role="button" tabindex="0" data-b="${i}" data-d="${day}" title="${esc(barTip(b))}" aria-label="${esc(barTip(b))}" aria-pressed="${isSkipped(b, now)}"` : ''} class="b${b.custom ? ' c' : ''}${b.pt ? ' p' : ''}${night ? ' n2' : b.e > 1440 ? ' n1' : ''}${night ? (isSkipped(b, now) ? ' skipd' : '') : b.from && b.from > todayS ? ' skipd' : ''}" style="left:${night ? 0 : (b.s / 1440) * 100}%;width:${((night ? b.e - 1440 : Math.min(b.e, 1440) - b.s) / 1440) * 100}%"></div>`;
+          const track = (label, g, isToday) => {
+            const nights = new Map();
+            for (const d of g) { const y = (d + 6) % 7; p.days[y].forEach((b, i) => { if (b.e > 1440) nights.set(JSON.stringify(b), { b, i, y }); }); }
+            return `<div class="tr"><span class="tl">${esc(label)}</span><div class="tk" data-d="${g[0]}">${p.days[g[0]].map((b, i) => piece(b, i, g[0], false)).join('')}${[...nights.values()].sort((x, y) => y.b.e - x.b.e).map((x) => piece(x.b, x.i, x.y, true)).join('')}${isToday ? `<div class="now" style="left:${nowPct}%"></div>` : ''}</div></div>`;
+          };
           const rows = p.rule
             ? (p.incomplete || p.readonly ? '' : `<div class="rl"><b>${esc(this._sensorText(p.rule.sensor))}</b><span>${esc(this._ruleText(p.rule))}</span></div>`)
             : compact
-            ? track(this.t('today_l'), p.days[today], true, today)
-            : GROUPS[mode].map((g) => track(g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]], p.days[g[0]], g.includes(today), g[0])).join('');
+            ? track(this.t('today_l'), [today], true)
+            : GROUPS[mode].map((g) => track(g.length === 7 ? this.t('daily') : g.length === 5 ? this.t('workdays') : g.length === 2 ? this.t('weekend') : T[g[0]], g, g.includes(today))).join('');
           const devs = this._devStates(p).map((d) => (d.name && d.state ? `${esc(d.name)}: <b>${esc(d.state)}</b>` : esc(d.name))).join(' · ');
           const status = p.readonly
             ? `<span class="ro">${svg('alert')} ${esc(this.t(p.readonly))}</span>`
@@ -2189,7 +2290,7 @@
         el.onkeydown = (e) => {
           if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.dataset || e.target.dataset.b == null) return;
           e.preventDefault();
-          this._toggleBar(el.dataset.k, Number(e.target.closest('.tk').dataset.d), Number(e.target.dataset.b));
+          this._toggleBar(el.dataset.k, Number(e.target.dataset.d), Number(e.target.dataset.b));
         };
       });
     }
@@ -2203,9 +2304,9 @@
         const r = b.getBoundingClientRect();
         const pad = Math.max(4, (28 - r.width) / 2);
         const dist = Math.max(r.left - e.clientX, e.clientX - r.right, 0);
-        if (dist <= pad && (!best || dist < best.dist)) best = { dist, idx: Number(b.dataset.b) };
+        if (dist <= pad && (!best || dist < best.dist)) best = { dist, idx: Number(b.dataset.b), day: Number(b.dataset.d) };
       });
-      return best && { day: Number(tk.dataset.d), idx: best.idx };
+      return best;
     }
 
     async _edit(key) {
@@ -2228,16 +2329,17 @@
       const bar = p.days[day][idx];
       if (!bar) return;
       const row = (x) => GROUPS[detectMode(x.days)].find((y) => y.includes(day));
+      const from0 = (b) => (isSkipped(b) ? b.from : '');
       this._busyKey = key;
       this._render();
       try {
         const now = await this._fresh(key);
-        const i = now && !now.readonly && row(now).join() === row(p).join() ? now.days[day].findIndex((b) => b.s === bar.s && b.e === bar.e && !!b.pt === !!bar.pt && (b.from || '') === (bar.from || '')) : -1;
+        const i = now && !now.readonly && row(now).join() === row(p).join() ? now.days[day].findIndex((b) => b.s === bar.s && b.e === bar.e && !!b.pt === !!bar.pt && from0(b) === from0(bar)) : -1;
         // the tapped bar was changed elsewhere: only show the new plan
         if (i >= 0) {
           const plan = clone(now);
           const g = row(now);
-          const from = bar.from ? null : nextFrom(g, bar);
+          const from = from0(bar) ? null : nextFrom(g, bar);
           for (const d of g) {
             const b = plan.days[d][i];
             if (from) b.from = from; else delete b.from;
@@ -2306,20 +2408,16 @@
           tries: [],
         };
       }
-      const storedOn = (day) => {
-        const plans = buildPlans(items, day);
-        return plans.find((p) => p.key === plan.before.tag) || plans.find((p) => p.key === plan.key) || null;
-      };
-      return { schedules, storedOn };
+      const plans = buildPlans(items);
+      return { schedules, old: plans.find((p) => p.key === plan.before.tag) || plans.find((p) => p.key === plan.key) || null };
     }
 
     /** can be called again with the same plan if it was interrupted (e.g. connection lost) */
     async savePlan(plan) {
-      const { schedules: existing, storedOn } = await this._stored(plan);
+      const { schedules: existing, old: stored } = await this._stored(plan);
       const { tag, off: wasOff, tries } = plan.before;
-      const at = new Date();
-      tries.push({ old: storedOn(ymd(at)), at });
-      const stop = wasOff ? [] : dueEnds(tries, plan, plan.dep && (this._hass.states[plan.dep.entity] || {}).state, storedOn);
+      tries.push({ old: stored, at: new Date() });
+      const stop = wasOff ? [] : dueEnds(tries, plan, plan.dep && (this._hass.states[plan.dep.entity] || {}).state);
       const groups = planToSchedules(plan);
       const name = (plan.name || '').trim() || null;
       const used = new Set();
@@ -2328,7 +2426,7 @@
         const old = plan.rule ? existing.find((s) => (s.tags || []).includes(g.role)) : existing[i];
         if (old) used.add(old);
         // a new schedule gets the user's own tags of the plan, otherwise a card with a tag filter would miss it
-        const tags = [...new Set([...(old ? old.tags || [] : plan.schedules.flatMap((s) => s.tags || [])).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG && x !== NOHOLD_TAG && x !== DEP_TAG && !RULE_TAGS.includes(x)), ...asList(this._config.tags), tag, ...(g.role ? [g.role] : []), ...(g.bar ? [BAR_TAG] : []), ...(g.dep ? [DEP_TAG] : []), ...(plan.hold === false ? [NOHOLD_TAG] : [])])];
+        const tags = [...new Set([...(old ? old.tags || [] : plan.schedules.flatMap((s) => s.tags || [])).filter((x) => !x.startsWith(TAG_PREFIX) && x !== BAR_TAG && x !== NOHOLD_TAG && x !== DEP_TAG && !x.startsWith(NIGHT_TAG) && !RULE_TAGS.includes(x)), ...asList(this._config.tags), tag, ...(g.role ? [g.role] : []), ...(g.bar ? [BAR_TAG] : []), ...(g.night ? [g.night] : []), ...(g.dep ? [DEP_TAG] : []), ...(plan.hold === false ? [NOHOLD_TAG] : [])])];
         const data = { name, tags, repeat_type: 'repeat', weekdays: g.weekdays, timeslots: g.timeslots, start_date: g.start_date || null };
         if (old) await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: old.entity_id }, data));
         else await this._hass.callService('scheduler', 'add', data);
@@ -2367,7 +2465,7 @@
       const c = config || {};
       super.setConfig({
         type: c.type, title: c.title, plan: c.plan, language: c.language, view: c.view === 'week' ? 'week' : 'compact',
-        show_add: false, show_toggle: c.show_toggle !== false, allow_skip: c.allow_skip === true,
+        show_add: false, show_toggle: c.show_toggle !== false, show_state: c.show_state !== false, allow_skip: c.allow_skip === true,
       });
     }
     getCardSize() { return 2; }
@@ -2426,6 +2524,7 @@
           { name: 'show_add', selector: { boolean: {} } },
           { name: 'allow_skip', selector: { boolean: {} } },
           { name: 'show_toggle', selector: { boolean: {} } },
+          { name: 'show_state', selector: { boolean: {} } },
         ] },
       ];
     }
@@ -2444,6 +2543,7 @@
       if (v.show_add !== false) delete v.show_add;
       if (v.show_toggle !== false) delete v.show_toggle;
       if (v.allow_skip !== true) delete v.allow_skip;
+      if (v.show_state !== false) delete v.show_state;
       if (v.view !== 'compact') delete v.view;
       if (!v.plan) delete v.plan;
       return v;
@@ -2459,7 +2559,7 @@
           this._raw = Object.assign({}, e.detail.value);
           this._form.data = this._raw;
           const v = this._clean(Object.assign({}, e.detail.value));
-          const order = ['type', 'title', 'view', 'plan', 'entities', 'domains', 'tags', 'snap', 'show_add', 'allow_skip', 'show_toggle'];
+          const order = ['type', 'title', 'view', 'plan', 'entities', 'domains', 'tags', 'snap', 'show_add', 'allow_skip', 'show_toggle', 'show_state'];
           const o = {};
           for (const k of order) if (k in v) o[k] = v[k];
           for (const k of Object.keys(v)) if (!(k in o)) o[k] = v[k];
@@ -2480,7 +2580,7 @@
       return Object.assign({}, c, {
         entities: asList(c.entities), domains: asList(c.domains), tags: asList(c.tags),
         snap: String(c.snap || 15), show_add: c.show_add !== false,
-        view: c.view === 'compact' ? 'compact' : 'week', plan: c.plan || '', allow_skip: c.allow_skip === true, show_toggle: c.show_toggle !== false,
+        view: c.view === 'compact' ? 'compact' : 'week', plan: c.plan || '', allow_skip: c.allow_skip === true, show_toggle: c.show_toggle !== false, show_state: c.show_state !== false,
       });
     }
   }
@@ -2495,10 +2595,11 @@
         { name: 'plan', selector: { select: { mode: 'dropdown', options } } }, f('view'), f('title'),
         { name: 'show_toggle', selector: { boolean: {} } },
         { name: 'allow_skip', selector: { boolean: {} } },
+        { name: 'show_state', selector: { boolean: {} } },
       ];
     }
     _data(c) {
-      return Object.assign({}, c, { plan: c.plan || '', view: c.view === 'week' ? 'week' : 'compact', show_toggle: c.show_toggle !== false, allow_skip: c.allow_skip === true });
+      return Object.assign({}, c, { plan: c.plan || '', view: c.view === 'week' ? 'week' : 'compact', show_toggle: c.show_toggle !== false, allow_skip: c.allow_skip === true, show_state: c.show_state !== false });
     }
     _clean(v) {
       if (!v.plan) delete v.plan;
@@ -2506,6 +2607,7 @@
       if (v.view !== 'week') delete v.view;
       if (v.show_toggle !== false) delete v.show_toggle;
       if (v.allow_skip !== true) delete v.allow_skip;
+      if (v.show_state !== false) delete v.show_state;
       return v;
     }
   }

@@ -13,6 +13,7 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **A1.5** Die Karte schaltet über die Scheduler Component. Es braucht weder Helfer noch eigene Automationen.
 - **A1.6** Manuelles Schalten bleibt möglich. Der Plan greift nur zu seinen Zeiten ein.
 - **A1.7** Schaltzeiten liegen mindestens 2 Minuten auseinander, sonst lehnt der Editor das Speichern mit einer Meldung ab.
+- **A1.8** Ein Balken kann über Mitternacht gehen (z. B. 21:00 bis 06:00) und gilt als ein Balken: Die Aktion am Start läuft nur zu seinem Beginn, die am Ende nur zu seinem Ende, um Mitternacht passiert nichts. Wird das Gerät vor Mitternacht von Hand ausgeschaltet, bleibt es aus. Auswählen, Verschieben, Aussetzen und Löschen wirken auf den ganzen Balken, in allen Ansichten. Zwei bestehende Balken bis 24:00 und ab 0:00 bleiben unverändert und lassen sich im Editor mit einem Klick verbinden.
 
 ## 2 Schalten nach Status und Sensorwert
 
@@ -38,6 +39,7 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **A4.8** Beide Karten zeigen bei jedem Plan den aktuellen Status der gesteuerten Geräte und aktualisieren ihn ohne Neuladen: Schalter Ein/Aus, Rollläden und Ventile mit Position, eingeschaltete Lichter mit Helligkeit, Heizungen mit Solltemperatur, nicht erreichbare Geräte als solche. Szenen, Skripte und Taster haben keinen Status.
 - **A4.9** Ein eingeschalteter Plan erscheint in beiden Karten auch in der Minute nach dem Schalten und während eines Neustarts von Home Assistant als eingeschaltet und lässt sich ausschalten.
 - **A4.10** Bricht die Verbindung während des Speicherns oder Löschens ab, bleibt der Editor mit einer lesbaren Meldung offen. Ein zweiter Versuch im selben Editor führt zum selben Ergebnis wie ein Speichern oder Löschen ohne Abbruch, egal an welcher Stelle der Abbruch war und ob der letzte Aufruf noch ausgeführt wurde: kein doppelter und kein übriger Zeitplan, genau eine Kennung, der Plan bleibt bearbeitbar, ein ausgeschalteter Plan bleibt ganz aus, und die Ende-Aktion eines laufenden, ausgesetzten Balkens wird nachgeholt.
+- **A4.11** Die Anzeige des aktuellen Status (A4.8) lässt sich in beiden Karten abschalten, auch im visuellen Editor. Standard ist eingeschaltet. Abgeschaltet stehen nur die Gerätenamen da.
 
 ## 5 Bestehende Pläne und Veröffentlichung
 
@@ -51,8 +53,9 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **O1** Aufnahme in das Standardverzeichnis von HACS: [hacs/default#17005](https://github.com/hacs/default/pull/17005) ist offen. Bis dahin geht die Installation nur als benutzerdefiniertes Repository.
 - **O2** Erledigt am 30.12.2026 mit v0.10.0: Balken über Mitternacht, Neustart von Home Assistant während eines Balkens und Bedienung ohne Admin-Rechte live geprüft. Dabei gefunden: Endet ein Balken um 24:00 und ist der Plan nur bis zum nächsten Tag ausgesetzt, läuft seine Aktion am Ende trotzdem um 00:00 (steht in der README).
 - **O3** Bekannte Grenze: Kommt ein Gerät nach bereits ausgeführter Aktion im falschen Zustand zurück, wird das nicht korrigiert.
-- **O4** Doppelte Zeitpläne nach einem Abbruch beim Speichern: behoben am 01.01.2027, noch nicht veröffentlicht. A4.10 ist insgesamt noch nicht abgenommen, siehe O8.
+- **O4** Doppelte Zeitpläne nach einem Abbruch beim Speichern: behoben am 01.01.2027, noch nicht veröffentlicht.
 - **O5** Erneutes Löschen nach einem Abbruch: behoben am 01.01.2027, noch nicht veröffentlicht.
 - **O6** Mit v0.11.0 am 31.12.2026 live geprüft: Plan-Karte, Gerätestatus, Schaltzeiten, Verbindungsabbruch im Browser und Karteneditor. Noch nicht geprüft: Neustart von Home Assistant, Benutzer ohne Admin-Rechte, echte Handys.
 - **O7** Bricht die Verbindung genau beim Aussetzen eines einzelnen Balkens per Antippen in der Übersicht ab, kann der Balken im Plan fehlen, weil dort kein Editor für einen zweiten Versuch offen ist. Betroffen ist nur der Moment zwischen zwei Aufrufen.
-- **O8** A4.10 nicht erfüllt bei Plänen mit „Abhängig von“ (Abnahme 01.01.2027, dritte Runde): Wird ein laufender Balken im Editor ausgesetzt, bricht die Verbindung ab, nachdem nur ein Teil der Zeitpläne geändert ist, und wird erst nach dem Balkenende erneut gespeichert, fehlt die Ende-Aktion und das Gerät bleibt an. Stelle: `dueEnds`. Die Tests mit verstellter Uhr brauchen dazu auch einen Plan mit „Abhängig von“.
+- **O8** Fehlende Ende-Aktion bei Plänen mit „Abhängig von“, wenn nach einem Abbruch erst nach dem Balkenende erneut gespeichert wird: behoben am 01.01.2027, noch nicht veröffentlicht. Beim zweiten Versuch läuft die Ende-Aktion jetzt immer, außer es läuft gerade ein anderer Balken des Plans.
+- **O9** Balken über Mitternacht (A1.8) und abschaltbarer Status (A4.11): am 01.01.2027 gebaut und lokal geprüft, noch nicht veröffentlicht und nicht live geprüft.

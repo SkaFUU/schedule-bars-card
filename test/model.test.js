@@ -312,7 +312,7 @@ const depPlan = (x) => Object.assign({ schedules: [], pause: null, readonly: nul
   devices: [{ entity: 'cover.c', start: { type: 'position', value: 20 }, end: { type: 'close' } }],
   dep: { entity: 'input_select.l', cases: [['Full', 65], ['Medium', 80]].map(([value, p]) => ({ value, devices: [{ entity: 'cover.c', start: { type: 'position', value: p } }] })) } }, x);
 const TAG = 'sbc-dep1';
-const depItems = (p) => M.planToSchedules(p).map((g, i) => Object.assign(item('d' + i, g.weekdays, J(g.timeslots), [TAG, ...(g.bar ? ['sbc_bar'] : []), ...(g.dep ? ['sbc_dep'] : [])]), g.start_date ? { start_date: g.start_date } : {}));
+const depItems = (p) => M.planToSchedules(p).map((g, i) => Object.assign(item('d' + i, g.weekdays, J(g.timeslots), [TAG, ...(g.bar ? ['sbc_bar'] : []), ...(g.dep ? ['sbc_dep'] : []), ...(g.night ? [g.night] : [])]), g.start_date ? { start_date: g.start_date } : {}));
 const depRead = (items) => { const ps = M.buildPlans(items, '2026-12-29'); assert.strictEqual(ps.length, 1); return ps[0]; };
 const depSame = (p, q) => {
   assert.strictEqual(q.readonly, null);
@@ -498,4 +498,94 @@ if (f && fs.existsSync(f)) {
     }
   });
 }
+// 12. bars over midnight (e > 1440)
+// 2026-12-30 is a Wednesday
+const nightItems = (out, today) => out.map((g, i) => Object.assign(item('m' + i, g.weekdays, g.timeslots, ['sbc-m', ...(g.night ? [g.night] : [])]), { start_date: g.start_date || null }));
+const nightPlan = (days, extra) => Object.assign({ devices: devX(), schedules: [], days }, extra);
+
+ok('night: daily = one slot over midnight, roundtrip', () => {
+  const out = M.planToSchedules(nightPlan(week(() => [{ s: 1260, e: 1800 }])));
+  assert.deepStrictEqual(J(out), [{ weekdays: ['daily'], timeslots: [
+    { start: '06:00:00', stop: '20:59:59', actions: [off('switch.x')] },
+    { start: '21:00:00', stop: '06:00:00', actions: [on('switch.x')] }] }]);
+  const [p] = M.buildPlans(nightItems(out));
+  assert.strictEqual(p.readonly, null);
+  assert.deepStrictEqual(J(p.days), week(() => [{ s: 1260, e: 1800 }]));
+  assert.deepStrictEqual(J(p.devices), devX());
+  assert.deepStrictEqual(J(M.planToSchedules(p)), J(out));
+});
+
+ok('night: different days = tag, the end action is on the next day, nothing at midnight', () => {
+  const days = week((d) => (d < 5 ? [{ s: 1260, e: 1800 }] : []));
+  const out = M.planToSchedules(nightPlan(days));
+  for (const g of out) {
+    assert.ok(g.timeslots.every((s) => s.to === undefined));
+    const starts = g.timeslots.filter((s) => s.actions[0].service === 'switch.turn_on');
+    assert.ok(starts.every((s) => s.start === '21:00:00' && s.stop === '00:00:00'));
+    assert.strictEqual(g.night, starts.length ? 'sbc_to_0600' : undefined);
+    assert.ok(g.timeslots.filter((s) => s.actions[0].service === 'switch.turn_off').every((s) => s.start !== '00:00:00' || g.weekdays.includes('sun')));
+  }
+  const [p] = M.buildPlans(nightItems(out));
+  assert.strictEqual(p.readonly, null);
+  assert.deepStrictEqual(J(p.days), days);
+  assert.deepStrictEqual(J(M.planToSchedules(p)), J(out));
+});
+
+ok('night: Sunday to Monday, other bars, several ends in one plan', () => {
+  const days = week((d) => (d === 6 ? [{ s: 1320, e: 1500 }] : d === 0 ? [{ s: 60, e: 120 }, { s: 1380, e: 1740 }] : [{ s: 600, e: 660 }]));
+  const [p] = M.buildPlans(nightItems(M.planToSchedules(nightPlan(days))));
+  assert.strictEqual(p.readonly, null);
+  assert.deepStrictEqual(J(p.days), days);
+  assert.strictEqual(M.validatePlan(p), null);
+});
+
+ok('night: only the two bars of an old plan stay two bars', () => {
+  const days = week(() => [{ s: 0, e: 360 }, { s: 1260, e: 1440 }]);
+  const [p] = M.buildPlans(nightItems(M.planToSchedules(nightPlan(days))));
+  assert.deepStrictEqual(J(p.days), days);
+});
+
+ok('night: overlap with the next day, switching times too close', () => {
+  const v = (days) => M.validatePlan(nightPlan(days));
+  assert.strictEqual(v(week(() => [{ s: 1260, e: 1800 }])), null);
+  assert.strictEqual(v(week(() => [{ s: 300, e: 400 }, { s: 1260, e: 1800 }])), 'err_night');
+  assert.strictEqual(v(week(() => [{ s: 361, e: 400 }, { s: 1260, e: 1800 }])), 'err_gap');
+  assert.strictEqual(v(week(() => [{ s: 360, e: 400 }, { s: 1260, e: 1800 }])), null);
+});
+
+ok('night: skipping the running and the next run', () => {
+  const all = [0, 1, 2, 3, 4, 5, 6];
+  const b = { s: 1260, e: 1800 };
+  const night = new Date(2026, 11, 30, 3, 0); const day = new Date(2026, 11, 30, 12, 0); const eve = new Date(2026, 11, 30, 22, 0);
+  assert.strictEqual(M.nextFrom(all, b, night), '2026-12-30');
+  assert.strictEqual(M.nextFrom(all, b, day), '2026-12-31');
+  assert.strictEqual(M.nextFrom(all, b, eve), '2026-12-31');
+  assert.strictEqual(M.nextFrom([2], b, night), '2026-12-31');
+  const mk = (from) => nightPlan(week(() => [Object.assign({ s: 1260, e: 1800 }, from ? { from } : {})]));
+  const count = (o, p, now) => M.stoppedActions(o, p, now).length;
+  assert.strictEqual(count(mk(), mk('2026-12-30'), night), 1);
+  assert.strictEqual(count(mk(), mk('2026-12-31'), eve), 1);
+  assert.strictEqual(count(mk(), mk('2026-12-31'), day), 0);
+  assert.strictEqual(count(mk('2026-12-30'), mk('2026-12-31'), night), 0);
+  // start date of today: only means something until the end of the night
+  const items = nightItems(M.planToSchedules(mk())).map((x) => Object.assign(x, { start_date: '2026-12-30', tags: [...x.tags, 'sbc_bar'] }));
+  const from = (m) => M.buildPlans(items, '2026-12-30', m)[0].days[0][0].from;
+  assert.strictEqual(from(180), '2026-12-30');
+  assert.strictEqual(from(360), undefined);
+});
+
+ok('night: depends on a state, points next to it', () => {
+  const days = week(() => [{ s: 720, e: 721, pt: true }, { s: 1260, e: 1800 }]);
+  const out = M.planToSchedules(nightPlan(days));
+  const [p] = M.buildPlans(nightItems(out));
+  assert.strictEqual(p.readonly, null);
+  assert.deepStrictEqual(J(p.days), days);
+  for (const ds of [week(() => [{ s: 1260, e: 1800 }]), week((d) => (d < 5 ? [{ s: 1260, e: 1800 }] : []))]) {
+    const plan = depPlan({ days: ds });
+    const q = depRead(depItems(plan));
+    assert.strictEqual(q.readonly, null);
+    assert.deepStrictEqual(J(q.days), ds);
+  }
+});
+
 console.log(`${n} tests passed`);

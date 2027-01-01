@@ -525,13 +525,13 @@ try {
     const f = el.querySelector('ha-form');
     let out = null;
     el.addEventListener('config-changed', (e) => { out = e.detail.config; });
-    f.dispatchEvent(new CustomEvent('value-changed', { detail: { value: Object.assign({}, f.data, { view: 'compact', plan: 'sbc-demo2', allow_skip: true, show_toggle: false }) } }));
+    f.dispatchEvent(new CustomEvent('value-changed', { detail: { value: Object.assign({}, f.data, { view: 'compact', plan: 'sbc-demo2', allow_skip: true, show_toggle: false, show_state: false }) } }));
     const opts = f.schema.find(s => s.name === 'plan').selector.select.options.map(o => o.label);
     el.remove();
     return { opts, out };
   })()`);
   check('config editor: plan options', JSON.stringify(po.opts) === '["Alle Pläne","Coffee","Evening light","Garden","Kitchen blind"]', po.opts);
-  check('config editor: compact config', JSON.stringify(po.out) === JSON.stringify({ type: 'custom:schedule-bars-card', view: 'compact', plan: 'sbc-demo2', allow_skip: true, show_toggle: false }), po.out);
+  check('config editor: compact config', JSON.stringify(po.out) === JSON.stringify({ type: 'custom:schedule-bars-card', view: 'compact', plan: 'sbc-demo2', allow_skip: true, show_toggle: false, show_state: false }), po.out);
 
   // mini rules: overview, live value, new rule, edit with time window, switched off rule
   await open('lang=de&rule=1');
@@ -628,6 +628,11 @@ try {
   await open('lang=de&rule=1&one=sbc-demo4');
   const pd = (root) => evalJs(`Object.fromEntries([...${root}.querySelectorAll('.plan')].map((p) => [p.querySelector('.pn').textContent, p.querySelector('.pd')?.textContent]))`);
   const st1 = await pd(CARD);
+  // show_state: false in both cards: only the device names, unless the plan is already named like the device
+  await evalJs(`for (const sel of ['schedule-bars-card', 'schedule-bars-plan-card']) { const c = document.querySelector(sel); c.__cfg = c._config; c.setConfig({ ...c._config, show_state: false }); }`);
+  const st0 = [await pd(CARD), await pd(ONE)];
+  check('states hidden: names only, both cards', JSON.stringify(st0) === JSON.stringify([{ Coffee: 'Coffee machine', 'Evening light': 'Living room light · Kitchen blind', Garden: 'Garden pump', 'Kitchen blind': undefined, 'Frost protection': 'Garden pump' }, { 'Kitchen blind': undefined }]), st0);
+  await evalJs(`for (const sel of ['schedule-bars-card', 'schedule-bars-plan-card']) { const c = document.querySelector(sel); c.setConfig(c.__cfg); }`);
   check('states: switch, light with brightness, cover with position, rule', JSON.stringify(st1) === JSON.stringify({ Coffee: 'Coffee machine: Aus', 'Evening light': 'Living room light: Ein, 70 % · Kitchen blind: Offen, 60 %', Garden: 'Garden pump: Aus', 'Kitchen blind': 'Jetzt: Offen, 60 %', 'Frost protection': 'Garden pump: Aus' }), st1);
   await shot('20-states');
   await evalJs(`window.__setState('cover.kitchen_blind', 'closed', { current_position: 0 }); window.__setState('switch.garden_pump', 'on'); window.__setState('light.living_room', 'unavailable')`);
@@ -769,11 +774,12 @@ try {
     const opts = f.schema[0].selector.select.options.map((o) => o.label);
     send({ plan: 'sbc-demo2' });
     send({ view: 'week', title: 'X', show_toggle: false, allow_skip: true });
+    send({ show_state: false });
     el.remove();
     return { names, opts, out };
   })()`);
-  check('plan card editor: fields and plans', JSON.stringify([oc.names, oc.opts]) === '[["Plan","Ansicht","Titel","Ein/Aus-Schalter anzeigen","Aussetzen erlauben"],["Coffee","Evening light","Frost protection","Garden","Kitchen blind"]]', [oc.names, oc.opts]);
-  check('plan card editor: only changed options are stored', JSON.stringify(oc.out) === JSON.stringify([{ type: 'custom:schedule-bars-plan-card', plan: 'sbc-demo2' }, { type: 'custom:schedule-bars-plan-card', title: 'X', view: 'week', plan: 'sbc-demo2', allow_skip: true, show_toggle: false }]), oc.out);
+  check('plan card editor: fields and plans', JSON.stringify([oc.names, oc.opts]) === '[["Plan","Ansicht","Titel","Ein/Aus-Schalter anzeigen","Aussetzen erlauben","Aktuellen Status der Geräte anzeigen"],["Coffee","Evening light","Frost protection","Garden","Kitchen blind"]]', [oc.names, oc.opts]);
+  check('plan card editor: only changed options are stored', JSON.stringify(oc.out) === JSON.stringify([{ type: 'custom:schedule-bars-plan-card', plan: 'sbc-demo2' }, { type: 'custom:schedule-bars-plan-card', title: 'X', view: 'week', plan: 'sbc-demo2', allow_skip: true, show_toggle: false }, { type: 'custom:schedule-bars-plan-card', title: 'X', view: 'week', plan: 'sbc-demo2', allow_skip: true, show_toggle: false, show_state: false }]), oc.out);
   check('plan card: listed in the card picker', await evalJs(`window.customCards.some((c) => c.type === 'schedule-bars-plan-card')`));
 
   // English
@@ -964,8 +970,31 @@ try {
   const lateGot = [await late([720, 750], ['switch']), await late([720, 1500], ['switch']), await late([720, 750], ['scheduler']), await late([700, 720, 750], ['scheduler', 'switch']), await late([720, 750], ['switch'], [{ s: 740, e: 800 }]),
     // skipped once, second try after midnight
     await late([720, 1500], ['switch'], null, true), await late([720, 1500, 1510], ['switch', 'switch'], null, true), await late([720, 1500], ['scheduler'], null, true), await late([720, 1500, 1510], ['scheduler', 'switch'], null, true)];
-  const lateWant = ['lost  ok turn_off', 'lost  ok turn_off', 'lost  ok ', 'lost  lost  ok turn_off', 'lost  ok ', 'lost  ok turn_off', 'lost  lost  ok turn_off', 'lost  ok ', 'lost  ok  ok '];
-  check('running bar skipped, second try after its end: end action still sent, not if the scheduler ended it or another bar runs', lateGot.join('|') === lateWant.join('|'), lateGot);
+  const lateWant = ['lost  ok turn_off', 'lost  ok turn_off', 'lost  ok turn_off', 'lost  lost  ok turn_off', 'lost  ok ', 'lost  ok turn_off', 'lost  lost  ok turn_off', 'lost  ok turn_off', 'lost  lost  ok turn_off'];
+  check('running bar skipped, second try after its end: end action still sent, not if another bar runs', lateGot.join('|') === lateWant.join('|'), lateGot);
+  // the same with a plan that depends on a state: several schedules, the connection breaks after each of them
+  const depLate = [];
+  for (let k = 0; k < 8; k++) {
+    await open('lang=de&skip=1&dep=1');
+    const r = await evalJs(`(async () => {
+      const c = window.__card, h = window.__hass, Real = Date; let off = 0, n = 0;
+      window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + off); } static now() { return Real.now() + off; } };
+      const clock = (m) => { const d = new Real(); d.setHours(0, m, 20, 0); off = d - Real.now(); };
+      clock(720);
+      const x = JSON.parse(JSON.stringify(c._plans.find((y) => y.tag === 'sbc-demo6')));
+      x.days.forEach((b) => { b[0].from = '2099-12-31'; });
+      window.__calls.length = 0;
+      c.hass = { ...h, callService: async (...a) => { if (n++ === ${k}) throw 3; return h.callService(...a); } };
+      let lost = false; try { await c.savePlan(x); } catch (e) { lost = true; }
+      const first = window.__calls.filter((z) => z.domain === 'cover').length;
+      clock(1100); c.hass = h; await c.savePlan(x);
+      window.Date = Real;
+      return [lost, first, window.__calls.filter((z) => z.domain === 'cover').map((z) => z.service).join()];
+    })()`);
+    depLate.push(r);
+    if (!r[0]) break;
+  }
+  check('running bar that depends on a state skipped, interrupted after every call: end action is always sent', depLate.length > 4 && !depLate[depLate.length - 1][0] && depLate.filter((r) => r[0]).every((r) => r[1] === 0 && r[2] === 'close_cover'), depLate);
   // switched off plan: deleted, answer lost, then saved again in the same editor
   await open('lang=de');
   const delSave = await evalJs(`(async () => {
@@ -995,6 +1024,90 @@ try {
   await evalJs('window.__date.blur()');
   await sleep(100);
   check('skip menu: date field is kept, the new plan follows', kd[0] && kd[1] === 330 && (await cl()) === 600, [kd, await cl()]);
+
+  // ---------- one bar over midnight
+  const nightSlots = (slots) => evalJs(`(async () => {
+    const act = (x) => [{ service: 'switch.turn_' + x, entity_id: 'switch.garden_pump', service_data: {} }];
+    await window.__hass.callService('scheduler', 'edit', { entity_id: 'switch.schedule_garden', timeslots: ${JSON.stringify(slots)}.map(([start, stop, x]) => ({ start, stop, actions: act(x) })) });
+  })()`);
+  const nightStored = () => evalJs(`(async () => (await window.__hass.callWS({ type: 'scheduler' })).filter((x) => x.tags.includes('sbc-demo2')).map((x) => [x.weekdays.join(), x.start_date || '', x.tags.filter((t) => t.startsWith('sbc_to_')).join(), ...x.timeslots.map((t) => t.start + '-' + t.stop + ' ' + t.actions[0].service.slice(12))].join(' | ')))()`);
+  const pieces = (root, sel) => evalJs(`[...${root}.querySelectorAll('${sel}')].map((b) => [...b.classList].slice(1).join('.') + ' ' + [b.style.left || b.style.top, b.style.width || ''].map((x) => x && Math.round(parseFloat(x) * 14.4)).join('+'))`);
+  await viewport(900, 1000);
+  await open('lang=de&plan=sbc-demo2&skip=1');
+  await nightSlots([['00:00:00', '06:00:00', 'on'], ['06:00:00', '20:59:59', 'off'], ['21:00:00', '00:00:00', 'on']]);
+  await sleep(300);
+  await evalJs(`${CARD}.querySelector('.pn').click()`);
+  await sleep(300);
+  col = await rectOf(ED, '.col[data-col="0"]');
+  await click(col.x + col.w / 2, colY(col, 1350));
+  await shot('30-night-join');
+  const joinBtn = await evalJs(`${ED}.getElementById('pjoin')?.textContent`);
+  await evalJs(`${ED}.getElementById('pjoin').click()`);
+  await sleep(200);
+  days = await evalJs('window.__card._editor.plan.days');
+  check('night: two bars become one', joinBtn === 'Über Mitternacht verbinden' && days.every((d) => JSON.stringify(d) === '[{"s":1260,"e":1800}]'), [joinBtn, days[0]]);
+  check('night: both pieces are visible and selected, no join button', JSON.stringify(await evalJs(`[...${ED}.querySelectorAll('.col .bar')].map((b) => b.classList.contains('sel') + (b.classList.contains('n2') ? 'n2' : 'n1')).sort()`)) === '["truen1","truen2"]' && await evalJs(`!${ED}.getElementById('pjoin') && ${ED}.getElementById('pe').value === '06:00'`));
+  await shot('31-night-editor');
+  // lower edge of the piece in the morning, new bars only after it
+  col = await rectOf(ED, '.col[data-col="0"]');
+  await drag(col.x + col.w / 2, colY(col, 360) - 2, col.x + col.w / 2, colY(col, 420));
+  await drag(col.x + col.w / 2, colY(col, 180), col.x + col.w / 2, colY(col, 240));
+  const d1 = await evalJs('JSON.stringify(window.__card._editor.plan.days[0])');
+  await drag(col.x + col.w / 2, colY(col, 600), col.x + col.w / 2, colY(col, 300));
+  const d2 = await evalJs('JSON.stringify(window.__card._editor.plan.days[3])');
+  check('night: resize in the morning, move keeps the length', d1 === '[{"s":1320,"e":1920}]', d1);
+  const nb = JSON.parse(d2); const nt = nb.find((b) => b.e > 1440);
+  check('night: a new bar starts after the end of the night', nb.length === 2 && nt.e === 1920 && nb[0].s === 480, d2);
+  await evalJs(`${ED}.querySelector('#x, .x, [data-close]')?.click()`);
+
+  await open('lang=de&plan=sbc-demo2&skip=1');
+  await nightSlots([['06:00:00', '20:59:59', 'off'], ['21:00:00', '06:00:00', 'on']]);
+  await sleep(800);
+  check('night: overview shows both pieces in one row', JSON.stringify(await pieces(CARD, '.tk .b')) === '["n1 1260+180","n2 0+360"]', await pieces(CARD, '.tk .b'));
+  const tip = await evalJs(`${CARD}.querySelector('.tk .n2').title`);
+  check('night: time as text', /21:00.06:00/.test(tip), tip);
+  // 03:00: a tap on either piece skips the running night, a second tap takes it back
+  await evalJs(`(() => { const Real = Date; const d = new Real(); d.setHours(3, 0, 20, 0); const off = d - Real.now(); window.__Real = Real;
+    window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(Real.now() + off); } static now() { return Real.now() + off; } }; window.__calls.length = 0; })()`);
+  const iso = await evalJs(`(() => { const n = new Date(); return [n.getFullYear(), n.getMonth() + 1, n.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); })()`);
+  await evalJs(press(CARD, 0));
+  await sleep(500);
+  const offNow = await evalJs(`window.__calls.filter((c) => c.domain === 'switch' && c.service === 'turn_off').length`);
+  const sk = [await nightStored(), await pieces(CARD, '.tk .b')];
+  check('night: skipped at 3:00 = off now, this night only', offNow === 1 && sk[0].length === 1 && sk[0][0].includes(iso) && JSON.stringify(sk[1]) === '["n1 1260+180","n2.skipd 0+360"]', [offNow, sk]);
+  await shot('32-night-skipped');
+  await evalJs(press(CARD, 1));
+  await sleep(500);
+  check('night: second tap takes it back', !(await nightStored())[0].includes(iso) && JSON.stringify(await pieces(CARD, '.tk .b')) === '["n1 1260+180","n2 0+360"]', await nightStored());
+  await evalJs('window.Date = window.__Real');
+
+  // not every day: entered with the time fields
+  await evalJs(`${CARD}.querySelector('.pn').click()`);
+  await sleep(300);
+  await evalJs(`${ED}.querySelector('#mode button[data-m="week"]').click()`);
+  await sleep(200);
+  col = await rectOf(ED, '.col[data-col="1"]');
+  await click(col.x + col.w / 2, colY(col, 1350));
+  await evalJs(`${ED}.getElementById('pdel').click()`);
+  await sleep(200);
+  check('night: week, the last night lasts until Saturday', (await evalJs(`[...${ED}.querySelectorAll('.col')].map((c) => c.querySelectorAll('.n1').length + '/' + c.querySelectorAll('.n2').length).join()`)) === '1/1,0/1');
+  await shot('33-night-week');
+  col = await rectOf(ED, '.col[data-col="0"]');
+  await click(col.x + col.w / 2, colY(col, 1350));
+  await evalJs(`(() => { const f = ${ED}.getElementById('pe'); f.value = '05:30'; f.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await sleep(200);
+  await evalJs(`${ED}.getElementById('save').click()`);
+  await sleep(600);
+  const nw = (await nightStored()).sort();
+  check('night: week stored with the end on the next day', JSON.stringify(nw) === JSON.stringify(['mon |  | sbc_to_0530 | 21:00:00-00:00:00 on', 'sat |  |  | 05:30:00-23:59:59 off', 'tue,wed,thu,fri |  | sbc_to_0530 | 05:30:00-20:59:59 off | 21:00:00-00:00:00 on']), nw);
+  await sleep(200);
+  check('night: week in the overview', JSON.stringify(await pieces(CARD, '.tk .b')) === '["n1 1260+180","n2 0+330","n2 0+330"]', await pieces(CARD, '.tk .b'));
+  await shot('34-night-week-overview');
+  await open('lang=de&plan=sbc-demo2&view=compact');
+  await nightSlots([['06:00:00', '20:59:59', 'off'], ['21:00:00', '06:00:00', 'on']]);
+  await sleep(800);
+  check('night: compact', JSON.stringify(await pieces(CARD, '.tk .b')) === '["n1 1260+180","n2 0+360"]', await pieces(CARD, '.tk .b'));
+  await shot('35-night-compact');
   }
 
   // ---------- start actions depend on a state

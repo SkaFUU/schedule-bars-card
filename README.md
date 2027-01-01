@@ -12,6 +12,7 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
 
 - **Drag to create**, drag a bar to move it, drag an edge to change start/end (15 min snap, configurable)
 - Tap a bar for exact times
+- **Bars over midnight**: one bar from 21:00 to 06:00 – it starts and ends once, and if you switch the device off by hand before midnight, it stays off
 - Views: **daily** (one row for all days), **Mon–Fri / Sat–Sun**, or **each day** separately
 - **Several devices per plan**, each with its own action at start and at end:
   lights on / off / brightness, switches, covers open / close / **position**, climate temperature, valves, scenes, scripts, locks, buttons, input/number values, selects …
@@ -22,7 +23,7 @@ It is a frontend for the [Scheduler Component](https://github.com/nielsfaber/sch
 - Enable / pause a plan with one toggle, shows the next change
 - **Skip** (optional): skip a plan today or until a date, or **tap a bar** to skip only this bar once (it turns grey), tap again to undo
 - **Compact view**: only today's row, for one plan or a few devices – small cards next to other cards
-- Shows the **current state** of the devices of each plan: on / off, blinds and valves with position, lights with brightness, heating with target temperature
+- Shows the **current state** of the devices of each plan: on / off, blinds and valves with position, lights with brightness, heating with target temperature (can be hidden)
 - **Plan card**: a second card for a single plan, to see, switch and skip it anywhere on your dashboards
 - **Catches up on missed end actions**: if a device was offline at the end time, it is switched as soon as it is back (can be turned off per plan)
 - Manual switching keeps working – the schedule only acts at the times you set
@@ -66,6 +67,7 @@ All options can be set in the visual card editor.
 | `plan` | – | Only show this plan (its `sbc-…` tag, selectable in the card editor) |
 | `allow_skip` | `false` | Allow skipping: ⏸ per plan (“Skip today / Back on (date) / Resume”), tap a bar in the overview to skip it once, and “Active / Skip once / Off” per bar in the editor. To open the editor, tap the plan name |
 | `show_toggle` | `true` | Show the on/off toggle per plan |
+| `show_state` | `true` | Show the current state of the devices; `false` = only their names |
 | `language` | HA language | `de` or `en` |
 
 Bar colour can be themed with `--sbc-bar-color`.
@@ -95,6 +97,7 @@ plan: sbc-abc123
 | `view` | `compact` | `compact` = only today's row, `week` = all days |
 | `title` | – | Card title |
 | `show_toggle` | `true` | Show the on/off toggle |
+| `show_state` | `true` | Show the current state of the devices; `false` = only their names |
 | `allow_skip` | `false` | Allow skipping the plan (⏸) or a bar (tap it) |
 | `language` | HA language | `de` or `en` |
 
@@ -119,6 +122,19 @@ entities:
   - switch.garden_pump
   - valve.*
 ```
+
+## Bars over midnight
+
+Tap a bar and enter a time at **To** that is before **From**, e.g. 21:00 to 06:00. The bar then ends on the next day. It belongs to the day on which it starts: in the view Mon–Fri / Sat–Sun, a bar on Mon–Fri lasts until Saturday morning.
+
+- The editor and the overview show it in two pieces, one until 24:00 and one from 0:00. Both belong to the same bar. In the editor you can drag the lower edge of the second piece.
+- Two bars that end and start at midnight (21:00–24:00 and 0:00–06:00) stay two bars, and the second one switches on again at 0:00. Tap one of them in the editor and press **Join over midnight** to make them one bar.
+- If a bar is skipped after midnight while it is running, only this night is skipped.
+
+Limits:
+
+- If not all days have the same bars, the Scheduler Component can only follow such a bar until midnight: a device that comes back after midnight is not switched on any more, and a changed state (see below) is not followed until the end of the bar. The end of the bar always works.
+- If a bar over midnight is skipped, its end action still runs at the end of the skipped night.
 
 ## Actions that depend on a state
 
@@ -158,7 +174,7 @@ Limits – do not use a rule as the only protection for anything safety-relevant
 
 Each plan is stored as one or more Scheduler Component schedules sharing a tag `sbc-…` (one schedule per group of days with the same bars). A bar becomes a time slot that runs the start actions; the end actions run in a separate slot. A point in time is stored as a 1‑minute slot.
 
-The end slot lasts until one second before the next bar (e.g. `11:00:00`–`06:59:59`). While a slot is active, the Scheduler Component waits for unavailable devices and runs the action once they are back, so a missed “off” is caught up. If not all days have the same bars, the end slot lasts until midnight at most. The other side of this: “At end” also runs right away when a plan is saved, resumed or switched on outside of a bar. Turn off **Catch up on missed end actions** in the plan editor (tag `sbc_nohold`) to avoid that; the end action then only runs at the end time.
+The end slot lasts until one second before the next bar (e.g. `11:00:00`–`06:59:59`). While a slot is active, the Scheduler Component waits for unavailable devices and runs the action once they are back, so a missed “off” is caught up. If not all days have the same bars, the end slot lasts until midnight at most. A bar over midnight is one slot over midnight if all days are the same. Otherwise its slot ends at midnight, the end slot is stored on the next day, and an extra tag `sbc_to_HHMM` holds the end time of the bar. The other side of this: “At end” also runs right away when a plan is saved, resumed or switched on outside of a bar. Turn off **Catch up on missed end actions** in the plan editor (tag `sbc_nohold`) to avoid that; the end action then only runs at the end time.
 
 - Before a plan is skipped or opened in the editor, its current version is loaded. If someone else changes the same plan while your editor is open, the last one to save wins.
 - Plans created before 0.5.0 are converted the next time they are saved.
@@ -179,7 +195,7 @@ Note: as in the Scheduler Component, actions run when a slot starts. When a plan
 
 ## Deutsch
 
-Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Auf Wunsch hängt die Aktion beim Start, beim Ende oder beides von einem Status ab (Auswahlliste, Anwesenheit, Schalter …), z. B. „Voll → 65 %, Mittel → 80 %“ oder „nur wenn jemand zu Hause ist“. Mini-Regeln schalten nach einem Sensorwert statt nach der Uhrzeit, z. B. „unter 3 °C ein, über 5 °C aus“, auf Wunsch nur in einem Zeitfenster. Optional aussetzen (heute / bis Datum, einzelner Balken durch Antippen einmal, im Editor auch dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
+Karte für Home Assistant: Zeitpläne per **Balken ziehen** im Wochenraster anlegen, Geräte direkt schalten (Licht, Steckdose, Rollladen auf Position, Heizung …), Zeitraum oder Zeitpunkt, eigene Aktionen pro Balken. Ein Balken kann über Mitternacht gehen, z. B. 21:00 bis 06:00: Balken antippen und bei „Bis“ die Uhrzeit am nächsten Tag eintragen. Ansicht täglich, Mo–Fr / Sa–So oder jeder Tag einzeln. Verpasstes Ausschalten wird nachgeholt, sobald ein Gerät wieder erreichbar ist (pro Plan abschaltbar). Auf Wunsch hängt die Aktion beim Start, beim Ende oder beides von einem Status ab (Auswahlliste, Anwesenheit, Schalter …), z. B. „Voll → 65 %, Mittel → 80 %“ oder „nur wenn jemand zu Hause ist“. Mini-Regeln schalten nach einem Sensorwert statt nach der Uhrzeit, z. B. „unter 3 °C ein, über 5 °C aus“, auf Wunsch nur in einem Zeitfenster. Optional aussetzen (heute / bis Datum, einzelner Balken durch Antippen einmal, im Editor auch dauerhaft) und kompakte Ansicht nur mit heute. Funktioniert auch für Benutzer ohne Admin-Rechte. Benötigt die [Scheduler Component](https://github.com/nielsfaber/scheduler-component).
 
 ## Development
 
