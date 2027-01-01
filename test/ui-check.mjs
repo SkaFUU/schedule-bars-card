@@ -1079,7 +1079,28 @@ try {
   await evalJs(press(CARD, 1));
   await sleep(500);
   check('night: second tap takes it back', !(await nightStored())[0].includes(iso) && JSON.stringify(await pieces(CARD, '.tk .b')) === '["n1 1260+180","n2 0+360"]', await nightStored());
+  // the same with a bar on one day only: the card has to start the device itself
+  await evalJs(`(async () => { const c = window.__card; const p = JSON.parse(JSON.stringify(c._plans.find((x) => x.tag === 'sbc-demo2'))); window.__daily = p;
+    const q = JSON.parse(JSON.stringify(p)); const y = (new Date().getDay() + 5) % 7; q.days = q.days.map((d, i) => (i === y ? [{ s: 1260, e: 1800 }] : [])); window.__calls.length = 0; await c.savePlan(q); })()`);
+  const sw = () => evalJs(`window.__calls.filter((c) => c.domain === 'switch').map((c) => c.service + ' ' + [].concat(c.data.entity_id).map((e) => (e.startsWith('switch.schedule') ? 'plan' : e)).filter((e, i, a) => a.indexOf(e) === i)).join()`);
+  await sleep(300);
+  check('night: unequal days, saved at 3:00 = on now', (await sw()) === 'turn_on switch.garden_pump', await sw());
+  await evalJs('window.__calls.length = 0');
+  await evalJs(press(CARD, 0)); await sleep(500);
+  const un1 = await sw();
+  await evalJs('window.__calls.length = 0');
+  await evalJs(press(CARD, 0)); await sleep(500);
+  check('night: unequal days, skipped and taken back at 3:00', un1 === 'turn_off switch.garden_pump' && (await sw()) === 'turn_on switch.garden_pump', [un1, await sw()]);
+  await evalJs('window.__calls.length = 0');
+  await evalJs(`${CARD}.querySelector('.tg input').click()`); await sleep(500);
+  const un2 = await sw();
+  await evalJs('window.__calls.length = 0');
+  await evalJs(`${CARD}.querySelector('.tg input').click()`); await sleep(500);
+  check('night: unequal days, plan switched off and on at 3:00', un2 === 'turn_off plan' && (await sw()) === 'turn_on plan,turn_on switch.garden_pump', [un2, await sw()]);
   await evalJs('window.Date = window.__Real');
+  await open('lang=de&plan=sbc-demo2&skip=1');
+  await nightSlots([['06:00:00', '20:59:59', 'off'], ['21:00:00', '06:00:00', 'on']]);
+  await sleep(500);
 
   // not every day: entered with the time fields
   await evalJs(`${CARD}.querySelector('.pn').click()`);

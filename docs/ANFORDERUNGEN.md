@@ -14,6 +14,8 @@ Das genaue Verhalten samt Grenzen beschreibt die [README](../README.md). Sie gil
 - **A1.6** Manuelles Schalten bleibt möglich. Der Plan greift nur zu seinen Zeiten ein.
 - **A1.7** Schaltzeiten liegen mindestens 2 Minuten auseinander, sonst lehnt der Editor das Speichern mit einer Meldung ab.
 - **A1.8** Ein Balken kann über Mitternacht gehen (z. B. 21:00 bis 06:00) und gilt als ein Balken: Die Aktion am Start läuft nur zu seinem Beginn, die am Ende nur zu seinem Ende, um Mitternacht passiert nichts. Wird das Gerät vor Mitternacht von Hand ausgeschaltet, bleibt es aus. Auswählen, Verschieben, Aussetzen und Löschen wirken auf den ganzen Balken, in allen Ansichten. Zwei bestehende Balken bis 24:00 und ab 0:00 bleiben unverändert und lassen sich im Editor mit einem Klick verbinden.
+- **A1.9** Wird ein Plan während eines laufenden Balkens über Mitternacht in der Karte angelegt, gespeichert, fortgesetzt oder eingeschaltet oder ein Aussetzen zurückgenommen, läuft die Aktion am Start sofort. Das gilt vor und nach Mitternacht, bei gleichen und ungleichen Tagen. Bei Aktionen nach Status zählt der aktuelle Status.
+- **A1.10** Der Abstand aus A1.7 gilt auch über die Tagesgrenze, z. B. zwischen einem Ende um 23:59 und einem Beginn um 0:00. Endet ein Balken um 24:00 und beginnt der nächste um 0:00, ist das erlaubt.
 
 ## 2 Schalten nach Status und Sensorwert
 

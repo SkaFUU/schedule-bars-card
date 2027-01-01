@@ -588,4 +588,46 @@ ok('night: depends on a state, points next to it', () => {
   }
 });
 
+ok('gap of 2 minutes across midnight', () => {
+  const v = (f) => M.validatePlan(nightPlan(week(f)));
+  assert.strictEqual(v(() => [{ s: 1, e: 60 }, { s: 1200, e: 1440 }]), 'err_gap');
+  assert.strictEqual(v(() => [{ s: 0, e: 1439 }]), 'err_gap');
+  assert.strictEqual(v(() => [{ s: 0, e: 60 }, { s: 1439, e: 1440, pt: true }]), 'err_gap');
+  assert.strictEqual(v((d) => (d === 6 ? [{ s: 1200, e: 1439 }] : d === 0 ? [{ s: 0, e: 60 }] : [])), 'err_gap');
+  assert.strictEqual(v((d) => (d === 6 ? [{ s: 1200, e: 1439 }] : d === 1 ? [{ s: 0, e: 60 }] : [])), null);
+  assert.strictEqual(v(() => [{ s: 0, e: 1438 }]), null);
+  assert.strictEqual(v(() => [{ s: 2, e: 60 }, { s: 1200, e: 1440 }]), null);
+  assert.strictEqual(v(() => [{ s: 0, e: 360 }, { s: 1260, e: 1440 }]), null);
+  assert.strictEqual(v(() => [{ s: 0, e: 1440 }]), null);
+});
+
+ok('night: start actions after midnight with unequal days', () => {
+  // Wednesday 2026-12-30, the bar has started on Tuesday
+  const at = (h, m) => new Date(2026, 11, 30, h, m || 0);
+  const tue = (x) => week((d) => (d === 1 ? [Object.assign({ s: 1260, e: 1800 }, x)] : []));
+  const run = (p, now, state) => J(M.nightStarts(p, now, state)).map((a) => a.service);
+  assert.deepStrictEqual(run(nightPlan(tue()), at(3)), ['switch.turn_on']);
+  assert.deepStrictEqual(run(nightPlan(tue()), at(5, 59)), ['switch.turn_on']);
+  assert.deepStrictEqual(run(nightPlan(tue()), at(6)), []);
+  assert.deepStrictEqual(run(nightPlan(tue()), at(22)), []);
+  assert.deepStrictEqual(run(nightPlan(tue()), new Date(2026, 11, 29, 22, 0)), []);
+  assert.deepStrictEqual(run(nightPlan(tue()), new Date(2026, 11, 31, 3, 0)), []);
+  // equal days: the scheduler does it
+  assert.deepStrictEqual(run(nightPlan(week(() => [{ s: 1260, e: 1800 }])), at(3)), []);
+  // skipped or paused nights, a bar that only ends at midnight
+  assert.deepStrictEqual(run(nightPlan(tue({ from: '2026-12-30' })), at(3)), []);
+  assert.deepStrictEqual(run(nightPlan(tue({ from: '2026-12-29' })), at(3)), ['switch.turn_on']);
+  assert.deepStrictEqual(run(Object.assign(nightPlan(tue()), { pause: '2026-12-30' }), at(3)), []);
+  assert.deepStrictEqual(run(nightPlan(tue({ e: 1440 })), at(0)), []);
+  // own actions of the bar, actions by state
+  assert.strictEqual(M.nightStarts(nightPlan(tue({ custom: { start: [on('switch.own')], end: [off('switch.own')] } })), at(3))[0].entity_id, 'switch.own');
+  const dep = depPlan({ days: tue() });
+  const first = dep.dep.cases[0];
+  const acts = (state) => J(M.nightStarts(dep, at(3), state));
+  assert.deepStrictEqual(acts(first.value).map((a) => a.entity_id), first.devices.map((d) => d.entity));
+  assert.deepStrictEqual(acts('something else').map((a) => a.entity_id), dep.devices.filter((d) => d.start).map((d) => d.entity));
+  assert.deepStrictEqual(acts('unavailable'), []);
+  assert.deepStrictEqual(acts(undefined), []);
+});
+
 console.log(`${n} tests passed`);

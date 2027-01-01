@@ -130,6 +130,7 @@ Tap a bar and enter a time at **To** that is before **From**, e.g. 21:00 to 06:0
 - The editor and the overview show it in two pieces, one until 24:00 and one from 0:00. Both belong to the same bar. In the editor you can drag the lower edge of the second piece.
 - Two bars that end and start at midnight (21:00–24:00 and 0:00–06:00) stay two bars, and the second one switches on again at 0:00. Tap one of them in the editor and press **Join over midnight** to make them one bar.
 - If a bar is skipped after midnight while it is running, only this night is skipped.
+- If you save, resume or switch on a plan in the card, or undo skipping a bar, while such a bar is running, its start actions run right away – after midnight too.
 
 Limits:
 

@@ -747,8 +747,10 @@
 
   /** the scheduler is busy for 1 minute after each start and would miss a switching time in this minute */
   function tooClose(bars, d, days) {
-    const night = days ? nightEnd(days, d) : 0;
-    const times = [...new Set([...bars.flatMap((b) => (b.pt || b.e > 1440 ? [b.s] : [b.s, b.e])), ...(night ? [night] : [])])].sort((a, b) => a - b);
+    const timesOf = (list) => list.flatMap((b) => (b.pt || b.e > 1440 ? [b.s] : [b.s, b.e]));
+    const night = nightEnd(days, d);
+    const before = timesOf(days[(d + 6) % 7]).map((m) => m - 1440);
+    const times = [...new Set([...(before.length ? [Math.max(...before)] : []), ...timesOf(bars), ...(night ? [night] : [])])].sort((a, b) => a - b);
     return times.some((m, i) => i > 0 && m - times[i - 1] < 2);
   }
 
@@ -806,6 +808,22 @@
       .flatMap(({ b }) => (b.custom && b.custom.start ? b.custom.start.map((a) => a.entity_id || (a.service_data || {}).entity_id) : [...plan.devices, ...((plan.dep && plan.dep.cases) || []).flatMap((k) => k.devices)].map((d) => d.entity)));
     const all = tries.flatMap((t) => stoppedActions(t.old, plan, t.at, state));
     return [...new Map(all.map((a) => [JSON.stringify(a), a])).values()].filter((a) => !a.entity_id || !busy.includes(a.entity_id));
+  }
+
+  /**
+   * start actions of a bar that is running since yesterday, if the scheduler can not run them: with unequal days its slot has
+   * ended at midnight. With equal days the scheduler does it itself when a schedule is saved or switched on.
+   */
+  function nightStarts(plan, now, state) {
+    if (plan.rule) return [];
+    const day = addDays(now, -1);
+    const v = state == null || ['unavailable', 'unknown'].includes(state) ? null : String(state).toLowerCase();
+    const met = (c) => v != null && (c.match_type === 'is') === (String(c.value).toLowerCase() === v);
+    return planToSchedules(plan)
+      .filter((g) => g.night && g.weekdays.includes(DAYS[(day.getDay() + 6) % 7]) && !(g.start_date && g.start_date > ymd(day))
+        && minuteOf(now) < t2m(g.night.slice(NIGHT_TAG.length).replace(/^(\d\d)(\d\d)$/, '$1:$2')))
+      .flatMap((g) => g.timeslots.filter((x) => x.stop === '00:00:00' && (x.conditions || []).every(met)))
+      .flatMap((x) => clone(x.actions));
   }
 
   function validatePlan(plan) {
@@ -2357,8 +2375,10 @@
       try {
         // skipping a bar elsewhere may have added a schedule to the plan
         const p = await this._fresh(key);
-        if (p) await this._hass.callService('switch', on ? 'turn_on' : 'turn_off', { entity_id: p.schedules.map((s) => s.entity_id) });
-        else this._render();
+        if (p) {
+          await this._hass.callService('switch', on ? 'turn_on' : 'turn_off', { entity_id: p.schedules.map((s) => s.entity_id) });
+          if (on && !p.readonly) await this._run(nightStarts(p, new Date(), this._depState(p)));
+        } else this._render();
       } catch (e) {
         this._alert(e);
         this._render();
@@ -2394,6 +2414,15 @@
       this._editor = new SbcEditor(this, p, isNew);
     }
 
+    _depState(plan) { return plan.dep && (this._hass.states[plan.dep.entity] || {}).state; }
+
+    async _run(actions) {
+      for (const a of actions) {
+        const [dom, srv] = a.service.split('.');
+        await this._hass.callService(dom, srv, Object.assign({}, a.service_data, a.entity_id ? { entity_id: a.entity_id } : {}));
+      }
+    }
+
     /** schedules of a plan as they are stored now: an earlier attempt may have been interrupted halfway */
     async _stored(plan) {
       const tag = plan.tag || (plan.before && plan.before.tag);
@@ -2417,7 +2446,7 @@
       const { schedules: existing, old: stored } = await this._stored(plan);
       const { tag, off: wasOff, tries } = plan.before;
       tries.push({ old: stored, at: new Date() });
-      const stop = wasOff ? [] : dueEnds(tries, plan, plan.dep && (this._hass.states[plan.dep.entity] || {}).state);
+      const stop = wasOff ? [] : dueEnds(tries, plan, this._depState(plan));
       const groups = planToSchedules(plan);
       const name = (plan.name || '').trim() || null;
       const used = new Set();
@@ -2435,10 +2464,8 @@
         await this._hass.callService('scheduler', 'remove', { entity_id: old.entity_id });
       }
       // a running bar was skipped: its end would never come, so end it now
-      for (const a of stop) {
-        const [dom, srv] = a.service.split('.');
-        await this._hass.callService(dom, srv, Object.assign({}, a.service_data, a.entity_id ? { entity_id: a.entity_id } : {}));
-      }
+      await this._run(stop);
+      if (!wasOff) await this._run(nightStarts(plan, new Date(), this._depState(plan)));
       // schedules added to a switched off plan start switched on
       if (wasOff) {
         const now = await this._fresh(tag);
@@ -2614,7 +2641,7 @@
 
   // ------------------------------------------------------------------ registration
   if (typeof window !== 'undefined') {
-    window.__SBC_TEST__ = { matchEnt, buildPlans, planToSchedules, detectMode, encode, decode, validatePlan, nextFrom, stoppedActions, t2m, m2t, DAYS };
+    window.__SBC_TEST__ = { matchEnt, buildPlans, planToSchedules, detectMode, encode, decode, validatePlan, nextFrom, stoppedActions, nightStarts, t2m, m2t, DAYS };
   }
   if (typeof customElements !== 'undefined' && !customElements.get('schedule-bars-card')) {
     customElements.define('schedule-bars-card', ScheduleBarsCard);
